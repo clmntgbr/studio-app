@@ -12,7 +12,10 @@ export function formatFamily(preset: OutputPreset): FormatFamily {
   return "other"
 }
 
+/** Human chip label — prefer the preset name so profiles stay distinct. */
 export function formatLabel(preset: OutputPreset): string {
+  const name = preset.name.trim()
+  if (name) return name
   const family = formatFamily(preset)
   switch (family) {
     case "audio":
@@ -24,7 +27,7 @@ export function formatLabel(preset: OutputPreset): string {
     case "square":
       return "Carré"
     default:
-      return preset.name
+      return "Format"
   }
 }
 
@@ -100,7 +103,10 @@ export function renderKindForPreset(preset: OutputPreset): string {
   return formatFamily(preset) === "audio" ? "audio" : "master"
 }
 
-/** Curated chips: one Original, landscape variants, vertical, audio — de-dupe by id. */
+/**
+ * One-click chips: Master + named profiles + one vertical + audio.
+ * Skips near-duplicates (e.g. Short vertical when Vertical 9:16 exists).
+ */
 export function curatedPresets(presets: OutputPreset[]): OutputPreset[] {
   const out: OutputPreset[] = []
   const seen = new Set<string>()
@@ -111,33 +117,31 @@ export function curatedPresets(presets: OutputPreset[]): OutputPreset[] {
     out.push(p)
   }
 
+  const byName = (needle: string) =>
+    presets.find((p) => p.name.toLowerCase().includes(needle))
+
   push(
-    presets.find(
-      (p) =>
-        p.cropMode === "none" &&
-        formatFamily(p) === "landscape" &&
-        p.name.toLowerCase().includes("master")
-    ) ??
+    byName("master") ??
       presets.find(
         (p) => p.cropMode === "none" && formatFamily(p) === "landscape"
       )
   )
 
-  for (const p of presets) {
-    if (formatFamily(p) === "landscape" && !p.name.toLowerCase().includes("master")) {
-      push(p)
-    }
+  for (const needle of ["youtube", "podcast", "vlog"] as const) {
+    push(byName(needle))
   }
-  for (const p of presets) {
-    if (formatFamily(p) === "portrait") push(p)
-  }
-  for (const p of presets) {
-    if (formatFamily(p) === "square") push(p)
-  }
-  for (const p of presets) {
-    if (formatFamily(p) === "audio") push(p)
-  }
-  for (const p of presets) push(p)
+
+  push(
+    presets.find(
+      (p) =>
+        formatFamily(p) === "portrait" &&
+        p.name.toLowerCase().includes("vertical") &&
+        !p.name.toLowerCase().includes("short")
+    ) ?? presets.find((p) => formatFamily(p) === "portrait")
+  )
+
+  push(presets.find((p) => formatFamily(p) === "square"))
+  push(presets.find((p) => formatFamily(p) === "audio"))
 
   return out
 }

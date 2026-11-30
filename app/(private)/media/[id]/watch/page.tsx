@@ -6,7 +6,6 @@ import {
 } from "@/components/base/video-player/video-player"
 import { MediaSettingsDrawer } from "@/components/media/media-settings-drawer"
 import { Button } from "@/components/ui/button"
-import { Skeleton } from "@/components/ui/skeleton"
 import {
   useMedia,
   useMediaConfiguration,
@@ -25,9 +24,6 @@ import type { OutputPreset } from "@/lib/output-presets/types"
 import { useOutputPresets } from "@/lib/output-presets/hooks"
 import { useParams } from "next/navigation"
 import { useEffect, useMemo, useRef, useState } from "react"
-
-/** Phone preview is always TikTok 9:16; format only toggles bars vs crop. */
-const TIKTOK_ASPECT = 9 / 16
 
 function previewObjectFit(
   preset: OutputPreset | null
@@ -50,7 +46,7 @@ export default function MediaWatchPage() {
   const { data: media } = useMedia(mediaId)
   const { data: stepsPayload } = useMediaSteps(mediaId)
   const steps = stepsPayload?.steps ?? media?.steps ?? []
-    useMediaEvents(mediaId)
+  useMediaEvents(mediaId)
 
   const configQuery = useMediaConfiguration(mediaId)
   const updateConfig = useUpdateMediaConfiguration(mediaId)
@@ -59,11 +55,9 @@ export default function MediaWatchPage() {
   const { data: presets = [] } = useOutputPresets()
 
   const playerRef = useRef<VideoPlayerRef>(null)
-  const mainStageRef = useRef<HTMLDivElement>(null)
   const cropVideoRef = useRef<HTMLVideoElement | null>(null)
   const skipPreviewRevertRef = useRef(false)
   const [mainVideo, setMainVideo] = useState<HTMLVideoElement | null>(null)
-  const [mainHeight, setMainHeight] = useState(0)
   const [videoReady, setVideoReady] = useState(false)
 
   const clipsEnabled =
@@ -103,29 +97,17 @@ export default function MediaWatchPage() {
   ])
 
   const objectFit = previewObjectFit(selectedPreset)
-  const phoneHeight = mainHeight > 0 ? mainHeight : 220
-  const phoneWidth = Math.round(phoneHeight * TIKTOK_ASPECT)
+
+  const src = playback.data?.url ?? null
+  const playbackPending = playback.isPending && !src
+  const playbackError = playback.isError && !src
 
   useEffect(() => {
-    const stage = mainStageRef.current
-    if (!stage) return
-    const update = () => {
-      const h = Math.round(stage.getBoundingClientRect().height)
-      if (h > 0) setMainHeight(h)
-    }
-    update()
-    const ro = new ResizeObserver(update)
-    ro.observe(stage)
-    return () => ro.disconnect()
-  }, [playback.data?.url])
-
-  useEffect(() => {
-    if (!playback.data?.url) {
+    if (!src) {
       setMainVideo(null)
       setVideoReady(false)
       return
     }
-    setVideoReady(false)
     let cancelled = false
     const attach = () => {
       const el = playerRef.current?.videoElement ?? null
@@ -136,13 +118,10 @@ export default function MediaWatchPage() {
     return () => {
       cancelled = true
     }
-  }, [playback.data?.url])
+  }, [src])
 
   useEffect(() => {
-    if (!mainVideo) {
-      setVideoReady(false)
-      return
-    }
+    if (!mainVideo) return
     const markReady = () => setVideoReady(true)
     if (mainVideo.readyState >= 1) {
       markReady()
@@ -158,8 +137,11 @@ export default function MediaWatchPage() {
 
   useEffect(() => {
     const cropVideo = cropVideoRef.current
-    if (!mainVideo || !cropVideo || !videoReady) return
+    if (!mainVideo || !cropVideo || !videoReady || !src) return
 
+    if (cropVideo.getAttribute("src") !== src) {
+      cropVideo.src = src
+    }
     cropVideo.muted = true
     cropVideo.playsInline = true
     cropVideo.playbackRate = mainVideo.playbackRate
@@ -205,7 +187,7 @@ export default function MediaWatchPage() {
       mainVideo.removeEventListener("ratechange", followRate)
       mainVideo.removeEventListener("timeupdate", followTime)
     }
-  }, [mainVideo, videoReady, playback.data?.url])
+  }, [mainVideo, videoReady, src])
 
   async function onToggleClip(clipId: string, selected: boolean) {
     if (!mediaId) return
@@ -219,9 +201,6 @@ export default function MediaWatchPage() {
     }
   }
 
-  const src = playback.data?.url
-  const layoutReady = !!src && videoReady && mainHeight > 0
-
   return (
     <main className="mx-auto flex max-w-6xl flex-col gap-4 p-6">
       <div className="flex justify-end">
@@ -234,54 +213,48 @@ export default function MediaWatchPage() {
         </Button>
       </div>
 
-      <div className="flex flex-col items-stretch gap-4 lg:flex-row lg:items-start">
-        <div ref={mainStageRef} className="relative min-w-0 flex-1">
-          {!src ? (
-            <Skeleton className="aspect-video w-full min-h-[200px] rounded-xl" />
+      {/*
+        Column ratio 256fr:81fr keeps 16:9 stage and 9:16 phone at the same
+        height without measuring (avoids the resize feedback loop).
+      */}
+      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,256fr)_minmax(0,81fr)]">
+        <div className="relative aspect-video min-w-0 overflow-hidden rounded-xl bg-black">
+          {src ? (
+            <VideoPlayer
+              ref={playerRef}
+              src={src}
+              size="md"
+              className="absolute inset-0 size-full rounded-none"
+            />
           ) : (
-            <>
-              <VideoPlayer
-                ref={playerRef}
-                src={src}
-                size="md"
-                className="aspect-video w-full min-h-[200px]"
-              />
-              {!layoutReady ? (
-                <Skeleton className="absolute inset-0 z-10 rounded-xl" />
-              ) : null}
-            </>
+            <div className="absolute inset-0 flex items-center justify-center px-4 text-center text-sm text-white/55">
+              {playbackError
+                ? "Video not ready yet"
+                : playbackPending
+                  ? "Loading video…"
+                  : "Waiting for video…"}
+            </div>
           )}
         </div>
 
-        <div className="flex shrink-0 justify-center lg:justify-end">
-          {!layoutReady ? (
-            <Skeleton
-              className="rounded-xl"
+        <div
+          className="relative mx-auto aspect-[9/16] w-full max-w-[11.25rem] overflow-hidden rounded-xl border border-black/10 bg-black lg:mx-0 lg:max-w-none"
+          aria-hidden
+        >
+          {src ? (
+            <video
+              ref={cropVideoRef}
+              className="absolute inset-0 size-full"
               style={{
-                height: phoneHeight,
-                width: phoneWidth,
+                objectFit,
+                opacity: videoReady ? 1 : 0,
+                transition: "opacity 150ms ease-out",
               }}
+              muted
+              playsInline
+              preload="metadata"
             />
-          ) : (
-            <div
-              className="pointer-events-none relative overflow-hidden rounded-xl border bg-black"
-              style={{
-                height: phoneHeight,
-                width: phoneWidth,
-              }}
-              aria-hidden
-            >
-              <video
-                ref={cropVideoRef}
-                className="size-full"
-                style={{ objectFit }}
-                src={src}
-                muted
-                playsInline
-                preload="metadata"
-              />
-            </div>
-          )}
+          ) : null}
         </div>
       </div>
 

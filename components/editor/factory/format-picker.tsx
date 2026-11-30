@@ -71,11 +71,11 @@ export function FormatPicker({
             >
               <AspectGlyph preset={preset} />
               <span className="flex flex-col leading-tight">
-                <span className="tracking-wide uppercase">
+                <span className="tracking-wide">
                   {formatLabel(preset)}
                 </span>
-                <span className="text-[9px] opacity-70 normal-case">
-                  {preset.name}
+                <span className="text-[9px] opacity-70">
+                  {preset.aspectRatio}
                   {preset.width > 0
                     ? ` · ${preset.width}×${preset.height}`
                     : ""}

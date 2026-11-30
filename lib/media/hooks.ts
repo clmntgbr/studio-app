@@ -113,16 +113,20 @@ export function useMediaPlayback(mediaId: string | null, enabled = true) {
         playback.kind === "source" || playback.kind === "proxy"
           ? playback.kind
           : "auto"
+      // Stream path stays on "auto"; &v=proxy only appears once proxy exists so
+      // the player reloads a single time instead of flapping source↔proxy URLs.
+      const base = mediaStreamUrl(mediaId as string, "auto")
       return {
-        url: mediaStreamUrl(mediaId as string, kind),
+        url: kind === "proxy" ? `${base}&v=proxy` : base,
         kind,
         expiresIn: playback.expiresIn ?? 3600,
       }
     },
     enabled: !!mediaId && enabled,
     staleTime: 10 * 60 * 1000,
+    placeholderData: (previous) => previous,
     refetchInterval: (query) =>
-      query.state.data?.kind === "source" ? 5_000 : false,
+      query.state.data?.kind === "source" ? 8_000 : false,
   })
 }
 

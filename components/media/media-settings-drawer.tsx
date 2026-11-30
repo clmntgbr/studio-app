@@ -421,7 +421,7 @@ export function MediaSettingsDrawer({
                                 onOutputPresetPreview?.(preset.id)
                               }}
                             >
-                              {formatLabel(preset)} · {preset.aspectRatio}
+                              {formatLabel(preset)}
                             </Button>
                           )
                         })}

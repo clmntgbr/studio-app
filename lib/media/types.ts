@@ -128,6 +128,7 @@ export type MediaConfiguration = {
   /** "" | parts:N | durationMs:N */
   masterSplit: string
   burnSubtitles: boolean
+  renderMaster: boolean
   outputPresetId?: string | null
   updatedAt: string
 }
@@ -146,5 +147,6 @@ export type MediaConfigurationPatch = {
   falseStartsEnabled?: boolean
   masterSplit?: string
   burnSubtitles?: boolean
+  renderMaster?: boolean
   outputPresetId?: string | null
 }

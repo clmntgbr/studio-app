@@ -55,6 +55,7 @@ type Draft = {
   repetitionsEnabled: boolean
   falseStartsEnabled: boolean
   burnSubtitles: boolean
+  renderMaster: boolean
   outputPresetId: string | null
   splitMode: MasterSplitMode
   splitParts: number
@@ -73,6 +74,7 @@ function draftFrom(cfg: MediaConfiguration): Draft {
     repetitionsEnabled: cfg.repetitionsEnabled,
     falseStartsEnabled: cfg.falseStartsEnabled,
     burnSubtitles: cfg.burnSubtitles,
+    renderMaster: cfg.renderMaster !== false,
     outputPresetId: cfg.outputPresetId ?? null,
     splitMode: split.mode,
     splitParts: split.parts,
@@ -108,6 +110,7 @@ export type MediaSettingsSavePayload = {
     repetitionsEnabled: boolean
     falseStartsEnabled: boolean
     burnSubtitles: boolean
+    renderMaster: boolean
     outputPresetId: string | null
     masterSplit: string
   }
@@ -189,6 +192,7 @@ export function MediaSettingsDrawer({
         repetitionsEnabled: current.repetitionsEnabled,
         falseStartsEnabled: current.falseStartsEnabled,
         burnSubtitles: current.burnSubtitles,
+        renderMaster: current.renderMaster,
         outputPresetId: current.outputPresetId,
         masterSplit: formatMasterSplit({
           mode: current.splitMode,
@@ -428,6 +432,16 @@ export function MediaSettingsDrawer({
                       </div>
                     )}
                   </div>
+
+                  <SwitchRow
+                    id="render-master"
+                    label="Render master"
+                    checked={current.renderMaster}
+                    disabled={!!saving}
+                    onCheckedChange={(renderMaster) =>
+                      update({ renderMaster })
+                    }
+                  />
 
                   <SwitchRow
                     id="burn-subtitles"

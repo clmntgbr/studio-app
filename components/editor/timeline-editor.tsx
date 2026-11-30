@@ -131,6 +131,7 @@ export function TimelineEditor({ mediaId }: { mediaId: string }) {
   useRenderEvents(mediaId)
   const [renderingClips, setRenderingClips] = useState(false)
   const [burnSubtitles, setBurnSubtitles] = useState(false)
+  const [renderMaster, setRenderMaster] = useState(true)
   const [renderPrefsHydrated, setRenderPrefsHydrated] = useState(false)
 
   const [preview, setPreview] = useState<Timeline | null>(null)
@@ -320,11 +321,13 @@ export function TimelineEditor({ mediaId }: { mediaId: string }) {
     setRenderPrefsHydrated(false)
     setSelectedPresetId(null)
     setBurnSubtitles(false)
+    setRenderMaster(true)
   }, [mediaId])
 
   useEffect(() => {
     if (renderPrefsHydrated || !configQuery.data) return
     setBurnSubtitles(!!configQuery.data.burnSubtitles)
+    setRenderMaster(configQuery.data.renderMaster !== false)
     if (configQuery.data.outputPresetId) {
       setSelectedPresetId(configQuery.data.outputPresetId)
     }
@@ -534,6 +537,19 @@ export function TimelineEditor({ mediaId }: { mediaId: string }) {
     }
   }
 
+  async function onRenderMasterChange(next: boolean) {
+    setRenderMaster(next)
+    if (!mediaId) return
+    try {
+      await updateConfig.mutateAsync({ renderMaster: next })
+    } catch (err) {
+      setRenderMaster(!next)
+      setActionError(
+        err instanceof Error ? err.message : "Failed to save render master"
+      )
+    }
+  }
+
   async function onPreview() {
     setActionError(null)
     setActionOk(null)
@@ -603,17 +619,25 @@ export function TimelineEditor({ mediaId }: { mediaId: string }) {
       setActionError("Timeline vide — lance Rebuild d'abord")
       return
     }
+    const toRender = selectedClips
+    if (!renderMaster && toRender.length === 0) {
+      setActionError("Coche le master et/ou au moins un clip")
+      return
+    }
     setActionError(null)
     setActionOk(null)
     setRenderingClips(true)
     try {
-      const render = await createRender.mutateAsync({
-        presetId: selectedPreset.id,
-        kind: renderKindForPreset(selectedPreset),
-        burnSubtitles,
-        force: true,
-      })
-      const toRender = selectedClips
+      let masterStatus: string | null = null
+      if (renderMaster) {
+        const render = await createRender.mutateAsync({
+          presetId: selectedPreset.id,
+          kind: renderKindForPreset(selectedPreset),
+          burnSubtitles,
+          force: true,
+        })
+        masterStatus = render.status
+      }
       // Queue clip jobs one-by-one; worker-render is serial (no parallel encodes).
       if (toRender.length > 0) {
         let failed = 0
@@ -630,21 +654,32 @@ export function TimelineEditor({ mediaId }: { mediaId: string }) {
         }
         if (failed > 0) {
           setActionError(
-            `Master queued; ${failed}/${toRender.length} clip renders failed`
+            `${renderMaster ? "Master queued; " : ""}${failed}/${toRender.length} clip renders failed`
           )
         }
       }
       await queryClient.invalidateQueries({
         queryKey: queryKeys.renders.byMedia(mediaId),
       })
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.media.steps(mediaId),
+      })
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.media.detail(mediaId),
+      })
       setViewMode("saved")
       setPreview(null)
-      const clipNote =
-        toRender.length > 0
-          ? ` + ${toRender.length} clip${toRender.length > 1 ? "s" : ""}`
-          : ""
+      const parts: string[] = []
+      if (renderMaster) parts.push("master")
+      if (toRender.length > 0) {
+        parts.push(
+          `${toRender.length} clip${toRender.length > 1 ? "s" : ""}`
+        )
+      }
       setActionOk(
-        `Rendering ${selectedPreset.name}${clipNote} — ${render.status}…`
+        `Rendering ${parts.join(" + ")} (${selectedPreset.name})${
+          masterStatus ? ` — ${masterStatus}` : ""
+        }…`
       )
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "Render failed")
@@ -804,7 +839,8 @@ export function TimelineEditor({ mediaId }: { mediaId: string }) {
                 createRender.isPending ||
                 renderingClips ||
                 segments.length === 0 ||
-                !selectedPreset
+                !selectedPreset ||
+                (!renderMaster && selectedClips.length === 0)
               }
               onClick={() => void onRender()}
             >
@@ -812,9 +848,16 @@ export function TimelineEditor({ mediaId }: { mediaId: string }) {
                 ? "Rendering…"
                 : hasCompletedRender
                   ? "Render again"
-                  : selectedClips.length > 0
-                    ? `Render · master + ${selectedClips.length}`
-                    : "Render · master"}
+                  : (() => {
+                      const parts: string[] = []
+                      if (renderMaster) parts.push("master")
+                      if (selectedClips.length > 0) {
+                        parts.push(String(selectedClips.length))
+                      }
+                      return parts.length
+                        ? `Render · ${parts.join(" + ")}`
+                        : "Render"
+                    })()}
             </button>
           </div>
         </div>
@@ -1009,6 +1052,23 @@ export function TimelineEditor({ mediaId }: { mediaId: string }) {
 
           <div className="cf-panel max-h-56 overflow-hidden">
             <div className="border-b border-[#232733] px-3 py-2">
+              <button
+                type="button"
+                className="flex w-full items-center justify-between gap-2 text-left disabled:opacity-50"
+                disabled={editingLocked || updateConfig.isPending}
+                onClick={() => void onRenderMasterChange(!renderMaster)}
+              >
+                <span className="cf-label">Master · coche pour Render</span>
+                <span
+                  className={
+                    renderMaster ? "text-[#b8ff3c]" : "text-[#8b93a7]"
+                  }
+                >
+                  {renderMaster ? "✓ RENDER" : "skip"}
+                </span>
+              </button>
+            </div>
+            <div className="border-b border-[#232733] px-3 py-2">
               <span className="cf-label">Clips · coche pour Render</span>
             </div>
             <ul className="cf-scroll max-h-24 overflow-y-auto px-2 py-1 text-[11px]">
@@ -1051,11 +1111,16 @@ export function TimelineEditor({ mediaId }: { mediaId: string }) {
             <ul className="cf-scroll max-h-24 overflow-y-auto px-2 py-1 text-[11px]">
               {recentRenders.length === 0 ? (
                 <li className="px-1 py-2 text-[#8b93a7]">
-                  Render = master
-                  {selectedClips.length > 0
-                    ? ` + ${selectedClips.length} clip${selectedClips.length > 1 ? "s" : ""}`
-                    : " (aucun clip coché)"}
-                  .
+                  {renderMaster || selectedClips.length > 0
+                    ? `Render = ${[
+                        renderMaster ? "master" : null,
+                        selectedClips.length > 0
+                          ? `${selectedClips.length} clip${selectedClips.length > 1 ? "s" : ""}`
+                          : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" + ")}.`
+                    : "Coche master et/ou des clips."}
                 </li>
               ) : (
                 recentRenders.map((job, index) => (

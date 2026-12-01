@@ -130,6 +130,7 @@ export type MediaConfiguration = {
   burnSubtitles: boolean
   renderMaster: boolean
   outputPresetId?: string | null
+  subtitleStyleId?: string | null
   updatedAt: string
 }
 
@@ -149,4 +150,5 @@ export type MediaConfigurationPatch = {
   burnSubtitles?: boolean
   renderMaster?: boolean
   outputPresetId?: string | null
+  subtitleStyleId?: string | null
 }

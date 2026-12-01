@@ -38,6 +38,10 @@ import {
   useOutputPresets,
   useMediaRenders,
 } from "@/lib/output-presets/hooks"
+import {
+  defaultSubtitleStyleCreateInput,
+  useCreateSubtitleStyle,
+} from "@/lib/subtitle-styles/hooks"
 import { queryKeys } from "@/lib/query/keys"
 import { useQueryClient } from "@tanstack/react-query"
 import type { OutputPreset } from "@/lib/output-presets/types"
@@ -123,6 +127,7 @@ export function TimelineEditor({ mediaId }: { mediaId: string }) {
   const previewMut = usePreviewTimeline(mediaId)
   const queryClient = useQueryClient()
   const createRender = useCreateMediaRender(mediaId)
+  const createSubtitleStyle = useCreateSubtitleStyle()
   const updateClipMut = useUpdateClip(mediaId)
   const clips = useMediaClips(mediaId || null)
   const presetsQuery = useOutputPresets()
@@ -520,7 +525,17 @@ export function TimelineEditor({ mediaId }: { mediaId: string }) {
     setBurnSubtitles(next)
     if (!mediaId) return
     try {
-      await updateConfig.mutateAsync({ burnSubtitles: next })
+      if (next && !configQuery.data?.subtitleStyleId) {
+        const style = await createSubtitleStyle.mutateAsync(
+          defaultSubtitleStyleCreateInput()
+        )
+        await updateConfig.mutateAsync({
+          burnSubtitles: true,
+          subtitleStyleId: style.id,
+        })
+      } else {
+        await updateConfig.mutateAsync({ burnSubtitles: next })
+      }
     } catch (err) {
       setBurnSubtitles(!next)
       setActionError(
@@ -620,12 +635,24 @@ export function TimelineEditor({ mediaId }: { mediaId: string }) {
     setActionOk(null)
     setRenderingClips(true)
     try {
+      let subtitleStyleId = configQuery.data?.subtitleStyleId ?? undefined
+      if (burnSubtitles && !subtitleStyleId) {
+        const style = await createSubtitleStyle.mutateAsync(
+          defaultSubtitleStyleCreateInput()
+        )
+        subtitleStyleId = style.id
+        await updateConfig.mutateAsync({
+          burnSubtitles: true,
+          subtitleStyleId,
+        })
+      }
       const batch = await createRender.mutateAsync({
         presetId: selectedPreset.id,
         includeMaster: renderMaster,
         clipIds: toRender.map((c) => c.id),
         ...(verticalPresetId ? { clipPresetId: verticalPresetId } : {}),
         burnSubtitles,
+        ...(burnSubtitles && subtitleStyleId ? { subtitleStyleId } : {}),
         force: true,
       })
       await queryClient.invalidateQueries({

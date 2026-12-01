@@ -24,6 +24,11 @@ import {
   formatLabel,
 } from "@/lib/output-presets/format"
 import type { OutputPreset } from "@/lib/output-presets/types"
+import {
+  WORKER_FONTS,
+  type SubtitleStyle,
+  type SubtitleStyleDraft,
+} from "@/lib/subtitle-styles/types"
 import { formatDurationSeconds } from "@/lib/utils"
 import { useEffect, useMemo, useState } from "react"
 
@@ -57,12 +62,36 @@ type Draft = {
   burnSubtitles: boolean
   renderMaster: boolean
   outputPresetId: string | null
+  subtitleStyleId: string | null
   splitMode: MasterSplitMode
   splitParts: number
   splitDurationMin: number
+  // Karaoke look (persisted on subtitle_style)
+  fontFamily: string
+  fontSize: number
+  baseColor: string
+  highlightColor: string
+  outlineColor: string
+  outlineSize: number
+  wordsPerLine: number
+  uppercase: boolean
+  verticalPercent: number
 }
 
-function draftFrom(cfg: MediaConfiguration): Draft {
+function draftFrom(
+  cfg: MediaConfiguration,
+  style?: {
+    fontFamily?: string | null
+    fontSize?: number | null
+    baseColor?: string | null
+    highlightColor?: string | null
+    outlineColor?: string | null
+    outlineSize?: number | null
+    wordsPerLine?: number | null
+    uppercase?: boolean
+    settings?: { verticalPercent?: number }
+  } | null
+): Draft {
   const split = parseMasterSplit(cfg.masterSplit)
   return {
     silenceEnabled: cfg.silenceEnabled,
@@ -76,9 +105,19 @@ function draftFrom(cfg: MediaConfiguration): Draft {
     burnSubtitles: cfg.burnSubtitles,
     renderMaster: cfg.renderMaster !== false,
     outputPresetId: cfg.outputPresetId ?? null,
+    subtitleStyleId: cfg.subtitleStyleId ?? null,
     splitMode: split.mode,
     splitParts: split.parts,
     splitDurationMin: split.durationMin,
+    fontFamily: style?.fontFamily || "DejaVu Sans",
+    fontSize: style?.fontSize ?? 64,
+    baseColor: style?.baseColor || "#FFFFFF",
+    highlightColor: style?.highlightColor || "#FFE600",
+    outlineColor: style?.outlineColor || "#000000",
+    outlineSize: style?.outlineSize ?? 3,
+    wordsPerLine: style?.wordsPerLine ?? 3,
+    uppercase: style?.uppercase !== false,
+    verticalPercent: style?.settings?.verticalPercent ?? 88,
   }
 }
 
@@ -99,6 +138,20 @@ function silenceChanged(base: Draft, current: Draft) {
   )
 }
 
+function styleLookChanged(base: Draft, current: Draft) {
+  return (
+    current.fontFamily !== base.fontFamily ||
+    current.fontSize !== base.fontSize ||
+    current.baseColor !== base.baseColor ||
+    current.highlightColor !== base.highlightColor ||
+    current.outlineColor !== base.outlineColor ||
+    current.outlineSize !== base.outlineSize ||
+    current.wordsPerLine !== base.wordsPerLine ||
+    current.uppercase !== base.uppercase ||
+    current.verticalPercent !== base.verticalPercent
+  )
+}
+
 export type MediaSettingsSavePayload = {
   patch: {
     silenceEnabled: boolean
@@ -112,7 +165,20 @@ export type MediaSettingsSavePayload = {
     burnSubtitles: boolean
     renderMaster: boolean
     outputPresetId: string | null
+    subtitleStyleId?: string | null
     masterSplit: string
+  }
+  subtitleStyle?: {
+    id: string | null
+    fontFamily: string
+    fontSize: number
+    baseColor: string
+    highlightColor: string
+    outlineColor: string
+    outlineSize: number
+    wordsPerLine: number
+    uppercase: boolean
+    verticalPercent: number
   }
   reanalyze: boolean
 }
@@ -124,6 +190,7 @@ export function MediaSettingsDrawer({
   saving,
   onSave,
   presets = [],
+  subtitleStyle = null,
   clips = [],
   clipsLoading,
   clipsWaiting,
@@ -131,6 +198,7 @@ export function MediaSettingsDrawer({
   clipsToggling,
   onToggleClip,
   onOutputPresetPreview,
+  onSubtitleStylePreview,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -138,6 +206,7 @@ export function MediaSettingsDrawer({
   saving?: boolean
   onSave: (payload: MediaSettingsSavePayload) => void
   presets?: OutputPreset[]
+  subtitleStyle?: SubtitleStyle | null
   clips?: Clip[]
   clipsLoading?: boolean
   clipsWaiting?: boolean
@@ -146,21 +215,41 @@ export function MediaSettingsDrawer({
   onToggleClip?: (clipId: string, selected: boolean) => void
   /** Live-update the Watch crop preview without waiting for Save. */
   onOutputPresetPreview?: (presetId: string) => void
+  /** Live-update Watch captions look while editing. */
+  onSubtitleStylePreview?: (draft: SubtitleStyleDraft) => void
 }) {
   const [draft, setDraft] = useState<Draft | null>(null)
 
+  // Seed draft when the sheet opens; do not clobber edits on config/style refetch.
   useEffect(() => {
-    if (!open || !config) return
-    setDraft(draftFrom(config))
-  }, [open, config])
+    if (!open) {
+      setDraft(null)
+      return
+    }
+    if (!config) return
+    setDraft((prev) => {
+      if (!prev) return draftFrom(config, subtitleStyle)
+      if (
+        subtitleStyle &&
+        prev.subtitleStyleId !== subtitleStyle.id &&
+        !styleLookChanged(draftFrom(config, null), prev)
+      ) {
+        return draftFrom(config, subtitleStyle)
+      }
+      return prev
+    })
+  }, [open, config, subtitleStyle])
 
-  const current = draft ?? (config ? draftFrom(config) : null)
+  const current = draft ?? (config ? draftFrom(config, subtitleStyle) : null)
   const formatItems = useMemo(() => curatedPresets(presets), [presets])
 
   const dirty = useMemo(() => {
     if (!config || !current) return false
-    return JSON.stringify(draftFrom(config)) !== JSON.stringify(current)
-  }, [config, current])
+    return (
+      JSON.stringify(draftFrom(config, subtitleStyle)) !==
+      JSON.stringify(current)
+    )
+  }, [config, current, subtitleStyle])
 
   const detectionIndex = (() => {
     if (!current) return 1
@@ -170,7 +259,32 @@ export function MediaSettingsDrawer({
 
   function update(next: Partial<Draft>) {
     if (saving || !current) return
-    setDraft({ ...current, ...next })
+    const merged = { ...current, ...next }
+    setDraft(merged)
+    if (
+      onSubtitleStylePreview &&
+      (next.fontFamily != null ||
+        next.fontSize != null ||
+        next.baseColor != null ||
+        next.highlightColor != null ||
+        next.outlineColor != null ||
+        next.outlineSize != null ||
+        next.wordsPerLine != null ||
+        next.uppercase != null ||
+        next.verticalPercent != null)
+    ) {
+      onSubtitleStylePreview({
+        fontFamily: merged.fontFamily,
+        fontSize: merged.fontSize,
+        baseColor: merged.baseColor,
+        highlightColor: merged.highlightColor,
+        outlineColor: merged.outlineColor,
+        outlineSize: merged.outlineSize,
+        wordsPerLine: merged.wordsPerLine,
+        uppercase: merged.uppercase,
+        verticalPercent: merged.verticalPercent,
+      })
+    }
   }
 
   function handleOpenChange(next: boolean) {
@@ -180,7 +294,10 @@ export function MediaSettingsDrawer({
 
   function save() {
     if (!config || !current || !dirty || saving) return
-    const base = draftFrom(config)
+    const base = draftFrom(config, subtitleStyle)
+    const needStyleUpsert =
+      current.burnSubtitles &&
+      (styleLookChanged(base, current) || !current.subtitleStyleId)
     onSave({
       patch: {
         silenceEnabled: current.silenceEnabled,
@@ -194,12 +311,27 @@ export function MediaSettingsDrawer({
         burnSubtitles: current.burnSubtitles,
         renderMaster: current.renderMaster,
         outputPresetId: current.outputPresetId,
+        subtitleStyleId: current.subtitleStyleId,
         masterSplit: formatMasterSplit({
           mode: current.splitMode,
           parts: current.splitParts,
           durationMin: current.splitDurationMin,
         }),
       },
+      subtitleStyle: needStyleUpsert
+        ? {
+            id: current.subtitleStyleId,
+            fontFamily: current.fontFamily,
+            fontSize: current.fontSize,
+            baseColor: current.baseColor,
+            highlightColor: current.highlightColor,
+            outlineColor: current.outlineColor,
+            outlineSize: current.outlineSize,
+            wordsPerLine: current.wordsPerLine,
+            uppercase: current.uppercase,
+            verticalPercent: current.verticalPercent,
+          }
+        : undefined,
       reanalyze: silenceChanged(base, current),
     })
   }
@@ -452,6 +584,157 @@ export function MediaSettingsDrawer({
                       update({ burnSubtitles })
                     }
                   />
+
+                  {current.burnSubtitles ? (
+                    <div className="space-y-3 rounded-md border p-3">
+                      <p className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
+                        Subtitle look
+                      </p>
+                      <div className="space-y-1.5">
+                        <Label htmlFor="sub-font">Font</Label>
+                        <select
+                          id="sub-font"
+                          className={SELECT_CLASS_NAME}
+                          disabled={!!saving}
+                          value={current.fontFamily}
+                          onChange={(e) =>
+                            update({ fontFamily: e.target.value })
+                          }
+                        >
+                          {WORKER_FONTS.map((f) => (
+                            <option key={f.id} value={f.id}>
+                              {f.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="grid grid-cols-2 gap-3">
+                        <div className="space-y-1.5">
+                          <Label htmlFor="sub-size">
+                            Size ({current.fontSize})
+                          </Label>
+                          <Input
+                            id="sub-size"
+                            type="range"
+                            min={24}
+                            max={120}
+                            step={2}
+                            className={FIELD_CLASS_NAME}
+                            disabled={!!saving}
+                            value={current.fontSize}
+                            onChange={(e) =>
+                              update({ fontSize: Number(e.target.value) })
+                            }
+                          />
+                        </div>
+                        <div className="space-y-1.5">
+                          <Label htmlFor="sub-words">
+                            Words / line ({current.wordsPerLine})
+                          </Label>
+                          <Input
+                            id="sub-words"
+                            type="range"
+                            min={2}
+                            max={4}
+                            step={1}
+                            className={FIELD_CLASS_NAME}
+                            disabled={!!saving}
+                            value={current.wordsPerLine}
+                            onChange={(e) =>
+                              update({ wordsPerLine: Number(e.target.value) })
+                            }
+                          />
+                        </div>
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label htmlFor="sub-vertical">
+                          Vertical ({Math.round(current.verticalPercent)}% —
+                          top→bottom)
+                        </Label>
+                        <Input
+                          id="sub-vertical"
+                          type="range"
+                          min={5}
+                          max={95}
+                          step={1}
+                          className={FIELD_CLASS_NAME}
+                          disabled={!!saving}
+                          value={current.verticalPercent}
+                          onChange={(e) =>
+                            update({
+                              verticalPercent: Number(e.target.value),
+                            })
+                          }
+                        />
+                      </div>
+                      <div className="grid grid-cols-3 gap-2">
+                        <div className="space-y-1.5">
+                          <Label htmlFor="sub-base">Base</Label>
+                          <Input
+                            id="sub-base"
+                            type="color"
+                            className={FIELD_CLASS_NAME}
+                            disabled={!!saving}
+                            value={current.baseColor}
+                            onChange={(e) =>
+                              update({ baseColor: e.target.value })
+                            }
+                          />
+                        </div>
+                        <div className="space-y-1.5">
+                          <Label htmlFor="sub-hi">Highlight</Label>
+                          <Input
+                            id="sub-hi"
+                            type="color"
+                            className={FIELD_CLASS_NAME}
+                            disabled={!!saving}
+                            value={current.highlightColor}
+                            onChange={(e) =>
+                              update({ highlightColor: e.target.value })
+                            }
+                          />
+                        </div>
+                        <div className="space-y-1.5">
+                          <Label htmlFor="sub-outline">Outline</Label>
+                          <Input
+                            id="sub-outline"
+                            type="color"
+                            className={FIELD_CLASS_NAME}
+                            disabled={!!saving}
+                            value={current.outlineColor}
+                            onChange={(e) =>
+                              update({ outlineColor: e.target.value })
+                            }
+                          />
+                        </div>
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label htmlFor="sub-outline-size">
+                          Outline size ({current.outlineSize})
+                        </Label>
+                        <Input
+                          id="sub-outline-size"
+                          type="range"
+                          min={0}
+                          max={8}
+                          step={1}
+                          className={FIELD_CLASS_NAME}
+                          disabled={!!saving}
+                          value={current.outlineSize}
+                          onChange={(e) =>
+                            update({ outlineSize: Number(e.target.value) })
+                          }
+                        />
+                      </div>
+                      <SwitchRow
+                        id="sub-uppercase"
+                        label="Uppercase"
+                        checked={current.uppercase}
+                        disabled={!!saving}
+                        onCheckedChange={(uppercase) => update({ uppercase })}
+                      />
+                    </div>
+                  ) : null}
 
                   <div className="space-y-2">
                     <Label>Master split</Label>

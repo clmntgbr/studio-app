@@ -5,6 +5,10 @@ import {
   type VideoPlayerRef,
 } from "@/components/base/video-player/video-player"
 import { MediaSettingsDrawer } from "@/components/media/media-settings-drawer"
+import {
+  SubtitleOverlay,
+  type SubtitleLook,
+} from "@/components/media/subtitle-overlay"
 import { Button } from "@/components/ui/button"
 import {
   useMedia,
@@ -22,6 +26,22 @@ import {
 } from "@/lib/output-presets/format"
 import type { OutputPreset } from "@/lib/output-presets/types"
 import { useOutputPresets } from "@/lib/output-presets/hooks"
+import {
+  defaultSubtitleStyleCreateInput,
+  useCreateSubtitleStyle,
+  useSubtitleStyle,
+  useUpdateSubtitleStyle,
+} from "@/lib/subtitle-styles/hooks"
+import { getSubtitleStyle } from "@/lib/subtitle-styles/api"
+import {
+  cueLayoutFromStyle,
+  DEFAULT_SUBTITLE_STYLE,
+  draftFromSubtitleStyle,
+  type SubtitleStyleDraft,
+} from "@/lib/subtitle-styles/types"
+import { useMediaTimeline } from "@/lib/timeline/hooks"
+import { useMediaTranscript } from "@/lib/transcript/hooks"
+import { cuesFromTranscriptAndTimeline } from "@/lib/watch/subtitle-cues"
 import { useParams } from "next/navigation"
 import { useEffect, useMemo, useRef, useState } from "react"
 
@@ -36,12 +56,29 @@ function previewObjectFit(
   return "contain"
 }
 
+function lookFromDraft(draft: SubtitleStyleDraft): SubtitleLook {
+  return {
+    fontFamily: draft.fontFamily,
+    fontSize: draft.fontSize,
+    baseColor: draft.baseColor,
+    highlightColor: draft.highlightColor,
+    outlineColor: draft.outlineColor,
+    outlineSize: draft.outlineSize,
+    uppercase: draft.uppercase,
+    verticalPercent: draft.verticalPercent,
+  }
+}
+
 export default function MediaWatchPage() {
   const params = useParams<{ id: string }>()
   const mediaId = params.id
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [clipError, setClipError] = useState<string | null>(null)
   const [previewPresetId, setPreviewPresetId] = useState<string | null>(null)
+  const [stylePreview, setStylePreview] = useState<SubtitleStyleDraft | null>(
+    null
+  )
+  const [styleSaving, setStyleSaving] = useState(false)
 
   const { data: media } = useMedia(mediaId)
   const { data: stepsPayload } = useMediaSteps(mediaId)
@@ -51,8 +88,51 @@ export default function MediaWatchPage() {
   const configQuery = useMediaConfiguration(mediaId)
   const updateConfig = useUpdateMediaConfiguration(mediaId)
   const updateClipMut = useUpdateClip(mediaId)
+  const createStyle = useCreateSubtitleStyle()
+  const updateStyle = useUpdateSubtitleStyle()
   const playback = useMediaPlayback(mediaId, !!mediaId)
   const { data: presets = [] } = useOutputPresets()
+
+  const burnSubtitles = !!configQuery.data?.burnSubtitles
+  const linkedStyleId = configQuery.data?.subtitleStyleId ?? null
+  const styleQuery = useSubtitleStyle(
+    burnSubtitles ? linkedStyleId : null
+  )
+  const activeStyle = styleQuery.data ?? null
+
+  const timelineQuery = useMediaTimeline(burnSubtitles ? mediaId : null)
+  const transcriptQuery = useMediaTranscript(
+    burnSubtitles ? mediaId : null,
+    burnSubtitles
+  )
+
+  const draftLook = useMemo(() => {
+    const base = draftFromSubtitleStyle(activeStyle)
+    return stylePreview ? { ...base, ...stylePreview } : base
+  }, [activeStyle, stylePreview])
+
+  const subtitleLook = useMemo(
+    () => lookFromDraft(draftLook),
+    [draftLook]
+  )
+
+  const subtitleCues = useMemo(() => {
+    if (!burnSubtitles) return []
+    const words = transcriptQuery.data?.words
+    const segments = timelineQuery.data?.segments
+    if (!words?.length || !segments?.length) return []
+    return cuesFromTranscriptAndTimeline(
+      words,
+      segments,
+      cueLayoutFromStyle(activeStyle, draftLook)
+    )
+  }, [
+    burnSubtitles,
+    transcriptQuery.data?.words,
+    timelineQuery.data?.segments,
+    activeStyle,
+    draftLook,
+  ])
 
   const playerRef = useRef<VideoPlayerRef>(null)
   const cropVideoRef = useRef<HTMLVideoElement | null>(null)
@@ -218,7 +298,9 @@ export default function MediaWatchPage() {
         height without measuring (avoids the resize feedback loop).
       */}
       <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,256fr)_minmax(0,81fr)]">
-        <div className="relative aspect-video min-w-0 overflow-hidden rounded-xl bg-black">
+        <div
+          className="relative aspect-video min-w-0 overflow-hidden rounded-xl bg-black [container-type:size]"
+        >
           {src ? (
             <VideoPlayer
               ref={playerRef}
@@ -235,10 +317,17 @@ export default function MediaWatchPage() {
                   : "Waiting for video…"}
             </div>
           )}
+          {burnSubtitles && subtitleCues.length > 0 ? (
+            <SubtitleOverlay
+              video={mainVideo}
+              cues={subtitleCues}
+              look={subtitleLook}
+            />
+          ) : null}
         </div>
 
         <div
-          className="relative mx-auto aspect-[9/16] w-full max-w-[11.25rem] overflow-hidden rounded-xl border border-black/10 bg-black lg:mx-0 lg:max-w-none"
+          className="relative mx-auto aspect-[9/16] w-full max-w-[11.25rem] overflow-hidden rounded-xl border border-black/10 bg-black [container-type:size] lg:mx-0 lg:max-w-none"
           aria-hidden
         >
           {src ? (
@@ -255,6 +344,14 @@ export default function MediaWatchPage() {
               preload="metadata"
             />
           ) : null}
+          {burnSubtitles && subtitleCues.length > 0 ? (
+            <SubtitleOverlay
+              video={mainVideo}
+              cues={subtitleCues}
+              look={subtitleLook}
+              compact
+            />
+          ) : null}
         </div>
       </div>
 
@@ -263,6 +360,7 @@ export default function MediaWatchPage() {
         onOpenChange={(open) => {
           setSettingsOpen(open)
           if (!open) {
+            setStylePreview(null)
             if (skipPreviewRevertRef.current) {
               skipPreviewRevertRef.current = false
             } else {
@@ -271,28 +369,82 @@ export default function MediaWatchPage() {
           }
         }}
         config={configQuery.data}
-        saving={updateConfig.isPending}
+        saving={updateConfig.isPending || styleSaving}
         presets={presets}
+        subtitleStyle={activeStyle}
         clips={clips}
         clipsLoading={clipsLoading}
         clipsWaiting={!clipsEnabled}
         clipsError={clipError}
         clipsToggling={updateClipMut.isPending}
         onOutputPresetPreview={setPreviewPresetId}
+        onSubtitleStylePreview={setStylePreview}
         onToggleClip={(clipId, selected) => {
           void onToggleClip(clipId, selected)
         }}
-        onSave={({ patch, reanalyze }) => {
+        onSave={({ patch, subtitleStyle, reanalyze }) => {
           if (patch.outputPresetId) {
             setPreviewPresetId(patch.outputPresetId)
           }
           skipPreviewRevertRef.current = true
-          void updateConfig
-            .mutateAsync({ patch, reanalyze })
-            .then(() => setSettingsOpen(false))
-            .catch(() => {
+          setStyleSaving(true)
+          void (async () => {
+            try {
+              let styleId = linkedStyleId
+
+              if (subtitleStyle) {
+                const existing = styleId
+                  ? await getSubtitleStyle(styleId).catch(() => null)
+                  : null
+                const settings = {
+                  ...(existing?.settings ?? DEFAULT_SUBTITLE_STYLE.settings),
+                  verticalPercent: subtitleStyle.verticalPercent,
+                }
+                const stylePatch = {
+                  fontFamily: subtitleStyle.fontFamily,
+                  fontSize: subtitleStyle.fontSize,
+                  baseColor: subtitleStyle.baseColor,
+                  highlightColor: subtitleStyle.highlightColor,
+                  outlineColor: subtitleStyle.outlineColor,
+                  outlineSize: subtitleStyle.outlineSize,
+                  wordsPerLine: subtitleStyle.wordsPerLine,
+                  uppercase: subtitleStyle.uppercase,
+                  settings,
+                }
+                if (styleId && existing) {
+                  await updateStyle.mutateAsync({
+                    id: styleId,
+                    patch: stylePatch,
+                  })
+                } else {
+                  const created = await createStyle.mutateAsync({
+                    ...defaultSubtitleStyleCreateInput(),
+                    ...stylePatch,
+                  })
+                  styleId = created.id
+                }
+              } else if (patch.burnSubtitles && !styleId) {
+                const created = await createStyle.mutateAsync(
+                  defaultSubtitleStyleCreateInput()
+                )
+                styleId = created.id
+              }
+
+              await updateConfig.mutateAsync({
+                patch: {
+                  ...patch,
+                  ...(styleId ? { subtitleStyleId: styleId } : {}),
+                },
+                reanalyze,
+              })
+              setStylePreview(null)
+              setSettingsOpen(false)
+            } catch {
               skipPreviewRevertRef.current = false
-            })
+            } finally {
+              setStyleSaving(false)
+            }
+          })()
         }}
       />
     </main>

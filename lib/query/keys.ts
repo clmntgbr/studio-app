@@ -27,6 +27,16 @@ export const queryKeys = {
     byMedia: (mediaId: string) =>
       [...queryKeys.timeline.all, "media", mediaId] as const,
   },
+  transcript: {
+    all: ["transcript"] as const,
+    byMedia: (mediaId: string) =>
+      [...queryKeys.transcript.all, "media", mediaId] as const,
+  },
+  subtitleStyles: {
+    all: ["subtitle-styles"] as const,
+    list: () => [...queryKeys.subtitleStyles.all, "list"] as const,
+    detail: (id: string) => [...queryKeys.subtitleStyles.all, id] as const,
+  },
   outputPresets: {
     all: ["output-presets"] as const,
     list: () => [...queryKeys.outputPresets.all, "list"] as const,

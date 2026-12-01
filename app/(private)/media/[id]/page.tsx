@@ -74,8 +74,30 @@ export default function MediaPage() {
     }
   }
 
-  function latestClipRender(clipId: string) {
-    return renders.find((r) => r.clipId === clipId && r.kind === "clip")
+  function renderBatchTitle(
+    batch: (typeof renders)[number],
+    index: number
+  ): string {
+    const parts: string[] = []
+    const masters = batch.outputs.filter((o) => o.kind === "master")
+    const clips = batch.outputs.filter((o) => o.kind === "clip")
+    if (masters.length > 0) {
+      const split = masters.reduce(
+        (n, o) => n + (o.outputParts?.length ?? 0),
+        0
+      )
+      parts.push(split > 0 ? `master (${split + 1} parts)` : "master")
+    }
+    if (clips.length === 1) {
+      const clip = mediaClips.find((c) => c.id === clips[0]?.clipId)
+      const name = clip?.title || clip?.hook
+      parts.push(name ? `clip · ${name}` : "1 clip")
+    } else if (clips.length > 1) {
+      parts.push(`${clips.length} clips`)
+    }
+    return parts.length
+      ? `render · ${parts.join(" + ")}`
+      : `render · batch ${String(index + 1).padStart(2, "0")}`
   }
 
   const chapters = useMemo(
@@ -155,23 +177,82 @@ export default function MediaPage() {
       <section className="space-y-3">
         <h2 className="text-lg font-medium">Steps</h2>
         <ul className="divide-y rounded-md border">
-          {steps.map((s) => (
-            <li
-              key={s.kind}
-              className="flex items-center justify-between px-4 py-3 text-sm"
-            >
-              <span className="font-medium">{s.kind}</span>
-              <span className="text-muted-foreground">
-                {s.status}
-                {s.progress > 0 && s.status === "running"
-                  ? ` · ${Math.round(s.progress)}%`
-                  : ""}
-                {s.durationMs != null
-                  ? ` · ${formatDurationSeconds(s.durationMs)}`
-                  : ""}
-              </span>
-            </li>
-          ))}
+          {steps.flatMap((s) => {
+            const progressPct =
+              s.progress > 0 && s.progress <= 1
+                ? Math.round(s.progress * 100)
+                : Math.round(s.progress)
+
+            // One step row per render batch — download = all completed keys
+            // (master file + masterSplit parts + clips) as 1 mp4 or zip.
+            if (s.kind === "render") {
+              if (renders.length === 0) {
+                return [
+                  <li
+                    key="render"
+                    className="flex items-center justify-between gap-3 px-4 py-3 text-sm"
+                  >
+                    <span className="font-medium">render</span>
+                    <span className="text-muted-foreground">
+                      {s.status}
+                      {progressPct > 0 && s.status === "running"
+                        ? ` · ${progressPct}%`
+                        : ""}
+                    </span>
+                  </li>,
+                ]
+              }
+              return renders.map((batch, i) => (
+                <li
+                  key={batch.id}
+                  className="flex items-center justify-between gap-3 px-4 py-3 text-sm"
+                >
+                  <span className="min-w-0 truncate font-medium">
+                    {renderBatchTitle(batch, i)}
+                  </span>
+                  <span className="flex shrink-0 items-center gap-3">
+                    <span className="text-muted-foreground">
+                      {batch.status}
+                      {batch.status === "running" && batch.progress > 0
+                        ? ` · ${Math.round(
+                            // Batch progress is always 0–100 (mean of encodes).
+                            Math.min(100, Math.max(0, batch.progress))
+                          )}%`
+                        : ""}
+                    </span>
+                    {batch.status === "completed" ? (
+                      <button
+                        type="button"
+                        className="rounded-md border px-2.5 py-1 text-xs font-medium underline-offset-2 hover:underline disabled:opacity-50"
+                        disabled={downloadingId === batch.id}
+                        onClick={() => void onDownload(batch.id)}
+                      >
+                        {downloadingId === batch.id ? "Opening…" : "Download"}
+                      </button>
+                    ) : null}
+                  </span>
+                </li>
+              ))
+            }
+
+            return [
+              <li
+                key={s.kind}
+                className="flex items-center justify-between gap-3 px-4 py-3 text-sm"
+              >
+                <span className="font-medium">{s.kind}</span>
+                <span className="text-muted-foreground">
+                  {s.status}
+                  {progressPct > 0 && s.status === "running"
+                    ? ` · ${progressPct}%`
+                    : ""}
+                  {s.durationMs != null
+                    ? ` · ${formatDurationSeconds(s.durationMs)}`
+                    : ""}
+                </span>
+              </li>,
+            ]
+          })}
           {!isLoading && steps.length === 0 ? (
             <li className="text-muted-foreground px-4 py-6 text-sm">
               No steps yet.
@@ -215,68 +296,42 @@ export default function MediaPage() {
           <p className="text-muted-foreground text-sm">No clips yet.</p>
         ) : (
           <ul className="divide-y rounded-md border">
-            {clips.map((c) => {
-              const clipRender = latestClipRender(c.id)
-              return (
-                <li key={c.id} className="space-y-2 px-4 py-3 text-sm">
-                  <div className="flex items-start justify-between gap-4">
-                    <label className="flex min-w-0 cursor-pointer items-start gap-3">
-                      <input
-                        type="checkbox"
-                        className="mt-1"
-                        checked={c.selected}
-                        disabled={updateClipMut.isPending}
-                        onChange={(e) =>
-                          void onToggleClip(c.id, e.target.checked)
-                        }
-                      />
-                      <span className="min-w-0">
-                        <span className="font-medium">
-                          {c.title || c.hook || "Clip"}
+            {clips.map((c) => (
+              <li key={c.id} className="space-y-2 px-4 py-3 text-sm">
+                <div className="flex items-start justify-between gap-4">
+                  <label className="flex min-w-0 cursor-pointer items-start gap-3">
+                    <input
+                      type="checkbox"
+                      className="mt-1"
+                      checked={c.selected}
+                      disabled={updateClipMut.isPending}
+                      onChange={(e) =>
+                        void onToggleClip(c.id, e.target.checked)
+                      }
+                    />
+                    <span className="min-w-0">
+                      <span className="font-medium">
+                        {c.title || c.hook || "Clip"}
+                      </span>
+                      {c.hook && c.title ? (
+                        <span className="text-muted-foreground mt-1 block">
+                          {c.hook}
                         </span>
-                        {c.hook && c.title ? (
-                          <span className="text-muted-foreground mt-1 block">
-                            {c.hook}
-                          </span>
-                        ) : null}
-                      </span>
-                    </label>
-                    <span className="text-muted-foreground shrink-0">
-                      {formatRange(c.sourceStartMs, c.sourceEndMs)}
-                      {c.score != null ? ` · ${c.score.toFixed(2)}` : ""}
+                      ) : null}
                     </span>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-3 pl-7">
-                    <span className="text-muted-foreground">
-                      {c.selected
-                        ? "Included on encode"
-                        : "Skipped on encode"}
-                    </span>
-                    {clipRender ? (
-                      <span className="text-muted-foreground">
-                        · {clipRender.status}
-                        {clipRender.status === "failed" &&
-                        clipRender.errorMessage
-                          ? ` · ${clipRender.errorMessage}`
-                          : ""}
-                      </span>
-                    ) : null}
-                    {clipRender?.status === "completed" ? (
-                      <button
-                        type="button"
-                        className="text-sm underline"
-                        disabled={downloadingId === clipRender.id}
-                        onClick={() => void onDownload(clipRender.id)}
-                      >
-                        {downloadingId === clipRender.id
-                          ? "Opening…"
-                          : "Download"}
-                      </button>
-                    ) : null}
-                  </div>
-                </li>
-              )
-            })}
+                  </label>
+                  <span className="text-muted-foreground shrink-0">
+                    {formatRange(c.sourceStartMs, c.sourceEndMs)}
+                    {c.score != null ? ` · ${c.score.toFixed(2)}` : ""}
+                  </span>
+                </div>
+                <p className="text-muted-foreground pl-7 text-xs">
+                  {c.selected
+                    ? "Included on encode — download on its render step"
+                    : "Skipped on encode"}
+                </p>
+              </li>
+            ))}
           </ul>
         )}
       </section>

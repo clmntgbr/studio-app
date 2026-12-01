@@ -3,11 +3,11 @@
 import { queryKeys } from "@/lib/query/keys"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import {
-  createMediaRender,
+  createMediaRenderBatch,
   listOutputPresets,
   listMediaRenders,
 } from "./api"
-import type { RenderJob } from "./types"
+import type { RenderBatch } from "./types"
 
 export function useOutputPresets() {
   return useQuery({
@@ -31,16 +31,18 @@ export function useCreateMediaRender(mediaId: string) {
   return useMutation({
     mutationFn: (input: {
       presetId: string
-      kind?: string
+      includeMaster: boolean
+      clipIds: string[]
+      clipPresetId?: string
       burnSubtitles?: boolean
       subtitleStyleId?: string
       force?: boolean
-    }) => createMediaRender(mediaId, input),
-    onSuccess: (render) => {
+    }) => createMediaRenderBatch(mediaId, input),
+    onSuccess: (batch) => {
       const key = queryKeys.renders.byMedia(mediaId)
-      queryClient.setQueryData<RenderJob[]>(key, (prev) => {
+      queryClient.setQueryData<RenderBatch[]>(key, (prev) => {
         const list = prev ?? []
-        return [render, ...list.filter((r) => r.id !== render.id)]
+        return [batch, ...list.filter((b) => b.id !== batch.id)]
       })
       void queryClient.invalidateQueries({
         queryKey: queryKeys.media.steps(mediaId),

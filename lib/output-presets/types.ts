@@ -14,6 +14,7 @@ export type OutputPreset = {
 
 export type RenderJob = {
   id: string
+  batchId?: string
   mediaFileId: string
   timelineId: string
   kind: string
@@ -24,9 +25,23 @@ export type RenderJob = {
   progress: number
   errorMessage?: string | null
   storageKey?: string | null
+  /** Extra MinIO keys when masterSplit produced part-01… files. */
   outputParts?: string[]
   durationMs?: number | null
   sizeBytes?: number | null
   createdAt: string
   completedAt?: string | null
+}
+
+/** One Render click: 0–1 master (optionally split into N parts) + N clips. */
+export type RenderBatch = {
+  id: string
+  mediaFileId: string
+  status: string
+  progress: number
+  errorMessage?: string | null
+  createdAt: string
+  startedAt?: string | null
+  completedAt?: string | null
+  outputs: RenderJob[]
 }

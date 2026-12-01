@@ -1,5 +1,5 @@
 import { parseApiError } from "@/lib/api-error"
-import type { OutputPreset, RenderJob } from "./types"
+import type { OutputPreset, RenderBatch, RenderJob } from "./types"
 
 export async function listOutputPresets(): Promise<OutputPreset[]> {
   const response = await fetch("/api/output-presets", { method: "GET" })
@@ -38,6 +38,40 @@ export async function createMediaRender(
   return response.json()
 }
 
+/** One click = one batch (master ± split parts + selected clips). */
+export async function createMediaRenderBatch(
+  mediaId: string,
+  input: {
+    presetId: string
+    includeMaster: boolean
+    clipIds: string[]
+    clipPresetId?: string
+    burnSubtitles?: boolean
+    subtitleStyleId?: string
+    force?: boolean
+  }
+): Promise<RenderBatch> {
+  const response = await fetch(`/api/media/${mediaId}/renders`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      presetId: input.presetId,
+      includeMaster: input.includeMaster,
+      clipIds: input.clipIds,
+      burnSubtitles: input.burnSubtitles ?? false,
+      force: input.force ?? true,
+      ...(input.clipPresetId ? { clipPresetId: input.clipPresetId } : {}),
+      ...(input.subtitleStyleId
+        ? { subtitleStyleId: input.subtitleStyleId }
+        : {}),
+    }),
+  })
+  if (!response.ok) {
+    throw await parseApiError(response, "Failed to create render batch")
+  }
+  return response.json()
+}
+
 /** Render one LLM/manual clip as its own vertical (or chosen preset) encode. */
 export async function createClipRender(
   clipId: string,
@@ -66,7 +100,7 @@ export async function createClipRender(
   return response.json()
 }
 
-export async function listMediaRenders(mediaId: string): Promise<RenderJob[]> {
+export async function listMediaRenders(mediaId: string): Promise<RenderBatch[]> {
   const response = await fetch(`/api/media/${mediaId}/renders`, {
     method: "GET",
   })
@@ -74,21 +108,38 @@ export async function listMediaRenders(mediaId: string): Promise<RenderJob[]> {
     throw await parseApiError(response, "Failed to list renders")
   }
   const data = await response.json()
-  return Array.isArray(data) ? data : (data.members ?? [])
+  if (!Array.isArray(data)) return []
+  // Batches have `outputs`; legacy encode rows fall back as single-output batches.
+  return data.map((row: RenderBatch | RenderJob) => {
+    if ("outputs" in row && Array.isArray(row.outputs)) {
+      return row as RenderBatch
+    }
+    const job = row as RenderJob
+    return {
+      id: job.batchId || job.id,
+      mediaFileId: job.mediaFileId,
+      status: job.status,
+      progress: job.progress,
+      errorMessage: job.errorMessage,
+      createdAt: job.createdAt,
+      completedAt: job.completedAt,
+      outputs: [job],
+    }
+  })
 }
 
-/** Same-origin API proxy URL (streams the file; no MinIO presign). */
-export function renderDownloadURL(renderId: string, part?: number): string {
+/** Same-origin API proxy URL (batch id preferred; legacy encode id still works). */
+export function renderDownloadURL(batchOrRenderId: string, part?: number): string {
   const q = part && part > 0 ? `?part=${part}` : ""
-  return `/api/renders/${renderId}/download${q}`
+  return `/api/renders/${batchOrRenderId}/download${q}`
 }
 
-/** Triggers a browser download through the authenticated API proxy. */
+/** Download a batch: 1 mp4 or zip of all completed keys (master + split parts + clips). */
 export async function downloadRender(
-  renderId: string,
+  batchOrRenderId: string,
   part?: number
 ): Promise<void> {
-  const response = await fetch(renderDownloadURL(renderId, part), {
+  const response = await fetch(renderDownloadURL(batchOrRenderId, part), {
     method: "GET",
   })
   if (!response.ok) {
@@ -100,8 +151,8 @@ export async function downloadRender(
   const filename =
     match?.[1] ??
     (part && part > 0
-      ? `render-${renderId}-part-${String(part).padStart(2, "0")}.mp4`
-      : `render-${renderId}.mp4`)
+      ? `render-${batchOrRenderId}-part-${String(part).padStart(2, "0")}.mp4`
+      : `render-${batchOrRenderId}.mp4`)
   const objectURL = URL.createObjectURL(blob)
   const a = document.createElement("a")
   a.href = objectURL

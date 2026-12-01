@@ -31,9 +31,8 @@ import {
 import {
   pickDefaultPreset,
   previewAspectStyle,
-  renderKindForPreset,
 } from "@/lib/output-presets/format"
-import { createClipRender, downloadRender } from "@/lib/output-presets/api"
+import { downloadRender } from "@/lib/output-presets/api"
 import {
   useCreateMediaRender,
   useOutputPresets,
@@ -455,14 +454,7 @@ export function TimelineEditor({ mediaId }: { mediaId: string }) {
     latestRender && renderInFlight
       ? Math.max(
           0,
-          Math.min(
-            100,
-            Math.round(
-              (latestRender.progress ?? 0) <= 1
-                ? (latestRender.progress ?? 0) * 100
-                : (latestRender.progress ?? 0)
-            )
-          )
+          Math.min(100, Math.round(latestRender.progress ?? 0))
         )
       : null
   const lockReason = pipelineNotReady
@@ -628,36 +620,14 @@ export function TimelineEditor({ mediaId }: { mediaId: string }) {
     setActionOk(null)
     setRenderingClips(true)
     try {
-      let masterStatus: string | null = null
-      if (renderMaster) {
-        const render = await createRender.mutateAsync({
-          presetId: selectedPreset.id,
-          kind: renderKindForPreset(selectedPreset),
-          burnSubtitles,
-          force: true,
-        })
-        masterStatus = render.status
-      }
-      // Queue clip jobs one-by-one; worker-render is serial (no parallel encodes).
-      if (toRender.length > 0) {
-        let failed = 0
-        for (const c of toRender) {
-          try {
-            await createClipRender(c.id, {
-              ...(verticalPresetId ? { presetId: verticalPresetId } : {}),
-              burnSubtitles,
-              force: true,
-            })
-          } catch {
-            failed += 1
-          }
-        }
-        if (failed > 0) {
-          setActionError(
-            `${renderMaster ? "Master queued; " : ""}${failed}/${toRender.length} clip renders failed`
-          )
-        }
-      }
+      const batch = await createRender.mutateAsync({
+        presetId: selectedPreset.id,
+        includeMaster: renderMaster,
+        clipIds: toRender.map((c) => c.id),
+        ...(verticalPresetId ? { clipPresetId: verticalPresetId } : {}),
+        burnSubtitles,
+        force: true,
+      })
       await queryClient.invalidateQueries({
         queryKey: queryKeys.renders.byMedia(mediaId),
       })
@@ -677,9 +647,7 @@ export function TimelineEditor({ mediaId }: { mediaId: string }) {
         )
       }
       setActionOk(
-        `Rendering ${parts.join(" + ")} (${selectedPreset.name})${
-          masterStatus ? ` — ${masterStatus}` : ""
-        }…`
+        `Rendering ${parts.join(" + ")} (${selectedPreset.name}) — ${batch.status}…`
       )
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "Render failed")
@@ -688,11 +656,11 @@ export function TimelineEditor({ mediaId }: { mediaId: string }) {
     }
   }
 
-  async function onDownloadRender(renderId: string) {
+  async function onDownloadRender(batchId: string) {
     setActionError(null)
-    setDownloadingId(renderId)
+    setDownloadingId(batchId)
     try {
-      await downloadRender(renderId)
+      await downloadRender(batchId)
       setActionOk("Download started")
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "Download failed")
@@ -1123,54 +1091,79 @@ export function TimelineEditor({ mediaId }: { mediaId: string }) {
                     : "Coche master et/ou des clips."}
                 </li>
               ) : (
-                recentRenders.map((job, index) => (
-                  <li
-                    key={job.id}
-                    className="space-y-1 border-b border-[#1a1d27] px-1 py-1.5 last:border-0"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-[#f2f4f8]">
-                        {job.kind === "clip" ? "CLIP" : "MASTER"}_
-                        {String(index + 1).padStart(2, "0")} · {job.kind}
-                      </span>
-                      <span className="flex shrink-0 items-center gap-2">
-                        <span
-                          className={
-                            job.status === "completed"
-                              ? "text-[#b8ff3c]"
-                              : job.status === "failed"
-                                ? "text-[#ff4d9a]"
-                                : "text-[#5ce1ff]"
-                          }
-                        >
-                          {job.status === "completed"
-                            ? "DONE"
-                            : job.status.toUpperCase()}
+                recentRenders.map((batch, index) => {
+                  const masterCount = batch.outputs.filter(
+                    (o) => o.kind === "master"
+                  ).length
+                  const clipCount = batch.outputs.filter(
+                    (o) => o.kind === "clip"
+                  ).length
+                  const splitParts = batch.outputs.reduce(
+                    (n, o) => n + (o.outputParts?.length ?? 0),
+                    0
+                  )
+                  const labelParts: string[] = []
+                  if (masterCount > 0) {
+                    labelParts.push(
+                      splitParts > 0
+                        ? `MASTER×${splitParts + masterCount}`
+                        : "MASTER"
+                    )
+                  }
+                  if (clipCount > 0) {
+                    labelParts.push(
+                      `${clipCount} CLIP${clipCount > 1 ? "S" : ""}`
+                    )
+                  }
+                  return (
+                    <li
+                      key={batch.id}
+                      className="space-y-1 border-b border-[#1a1d27] px-1 py-1.5 last:border-0"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate text-[#f2f4f8]">
+                          BATCH_{String(index + 1).padStart(2, "0")} ·{" "}
+                          {labelParts.join(" + ") || "empty"}
                         </span>
-                        {job.status === "completed" ? (
-                          <button
-                            type="button"
-                            className="cf-btn px-2 py-0.5 text-[10px]"
-                            disabled={downloadingId === job.id}
-                            onClick={() => void onDownloadRender(job.id)}
-                            title={
-                              (job.outputParts?.length ?? 0) > 0
-                                ? "Download zip (master + parts)"
-                                : "Download mp4"
+                        <span className="flex shrink-0 items-center gap-2">
+                          <span
+                            className={
+                              batch.status === "completed"
+                                ? "text-[#b8ff3c]"
+                                : batch.status === "failed"
+                                  ? "text-[#ff4d9a]"
+                                  : "text-[#5ce1ff]"
                             }
                           >
-                            {downloadingId === job.id ? "…" : "↓ DL"}
-                          </button>
-                        ) : null}
-                      </span>
-                    </div>
-                    {job.status === "failed" && job.errorMessage ? (
-                      <p className="truncate text-[10px] text-[#ff4d9a]/80">
-                        {job.errorMessage}
-                      </p>
-                    ) : null}
-                  </li>
-                ))
+                            {batch.status === "completed"
+                              ? "DONE"
+                              : batch.status.toUpperCase()}
+                          </span>
+                          {batch.status === "completed" ? (
+                            <button
+                              type="button"
+                              className="cf-btn px-2 py-0.5 text-[10px]"
+                              disabled={downloadingId === batch.id}
+                              onClick={() => void onDownloadRender(batch.id)}
+                              title={
+                                batch.outputs.length + splitParts > 1
+                                  ? "Download zip (master parts + clips)"
+                                  : "Download mp4"
+                              }
+                            >
+                              {downloadingId === batch.id ? "…" : "↓ DL"}
+                            </button>
+                          ) : null}
+                        </span>
+                      </div>
+                      {batch.status === "failed" && batch.errorMessage ? (
+                        <p className="truncate text-[10px] text-[#ff4d9a]/80">
+                          {batch.errorMessage}
+                        </p>
+                      ) : null}
+                    </li>
+                  )
+                })
               )}
             </ul>
           </div>

@@ -67,7 +67,7 @@ function ensureClient(mediaId: string) {
 
 async function connect(mediaId: string) {
   try {
-    const connection = await getRealtimeConnection()
+    const connection = await getRealtimeConnection(false, mediaId)
     if (!connection || subscribers === 0) return
     if (activeMediaId !== mediaId) return
     if (client) return
@@ -75,7 +75,7 @@ async function connect(mediaId: string) {
     const next = new Centrifuge(connection.wsUrl, {
       token: connection.token,
       getToken: async () => {
-        const refreshed = await getRealtimeConnection(true)
+        const refreshed = await getRealtimeConnection(true, mediaId)
         if (!refreshed?.token) {
           throw new Error("Realtime token refresh failed")
         }

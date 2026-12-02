@@ -6,12 +6,18 @@ export type RealtimeConnection = {
 
 let connectionRequest: Promise<RealtimeConnection | null> | null = null
 
+let pendingMediaId: string | null = null
+
 export function getRealtimeConnection(
-  force = false
+  force = false,
+  mediaId?: string,
 ): Promise<RealtimeConnection | null> {
-  if (force) connectionRequest = null
+  if (force || (mediaId ?? null) !== pendingMediaId) {
+    connectionRequest = null
+    pendingMediaId = mediaId ?? null
+  }
   if (!connectionRequest) {
-    connectionRequest = fetchRealtimeConnection().then((connection) => {
+    connectionRequest = fetchRealtimeConnection(mediaId).then((connection) => {
       if (!connection) connectionRequest = null
       return connection
     })
@@ -21,11 +27,18 @@ export function getRealtimeConnection(
 
 export function clearRealtimeConnection() {
   connectionRequest = null
+  pendingMediaId = null
 }
 
-async function fetchRealtimeConnection(): Promise<RealtimeConnection | null> {
+async function fetchRealtimeConnection(
+  mediaId?: string,
+): Promise<RealtimeConnection | null> {
   try {
-    const response = await fetch("/api/realtime/connection", {
+    const url = new URL("/api/realtime/connection", window.location.origin)
+    if (mediaId) {
+      url.searchParams.set("mediaId", mediaId)
+    }
+    const response = await fetch(url.pathname + url.search, {
       method: "GET",
       cache: "no-store",
     })

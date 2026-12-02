@@ -296,94 +296,112 @@ export default function MediaWatchPage() {
     }
   }
 
+  function closeSettings() {
+    setSettingsOpen(false)
+    setStylePreview(null)
+    if (skipPreviewRevertRef.current) {
+      skipPreviewRevertRef.current = false
+    } else {
+      setPreviewPresetId(configQuery.data?.outputPresetId ?? null)
+    }
+  }
+
   return (
-    <div className="flex min-h-svh">
-      <main className="mx-auto flex min-w-0 max-w-6xl flex-1 flex-col gap-4 p-6">
-        <div className="flex justify-end">
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => setSettingsOpen((open) => !open)}
-          >
-            Settings
-          </Button>
-        </div>
+    <div className="relative min-h-svh overflow-x-hidden">
+      <div
+        className={
+          settingsOpen
+            ? "relative min-h-svh w-full transition-transform duration-300 ease-out -translate-x-[min(56rem,80vw)]"
+            : "relative min-h-svh w-full transition-transform duration-300 ease-out translate-x-0"
+        }
+      >
+        <main className="mx-auto flex max-w-6xl flex-col gap-4 p-6">
+          <div className="flex justify-end">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setSettingsOpen((open) => !open)}
+            >
+              Settings
+            </Button>
+          </div>
 
-      {/*
-        Column ratio 256fr:81fr keeps 16:9 stage and 9:16 phone at the same
-        height without measuring (avoids the resize feedback loop).
-      */}
-      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,256fr)_minmax(0,81fr)]">
-        <div
-          className="relative aspect-video min-w-0 overflow-hidden rounded-xl bg-black [container-type:size]"
-        >
-          {src ? (
-            <VideoPlayer
-              ref={playerRef}
-              src={src}
-              size="md"
-              className="absolute inset-0 size-full rounded-none"
-            />
-          ) : (
-            <div className="absolute inset-0 flex items-center justify-center px-4 text-center text-sm text-white/55">
-              {playbackError
-                ? "Video not ready yet"
-                : playbackPending
-                  ? "Loading video…"
-                  : "Waiting for video…"}
+          {/*
+            Column ratio 256fr:81fr keeps 16:9 stage and 9:16 phone at the same
+            height without measuring (avoids the resize feedback loop).
+          */}
+          <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,256fr)_minmax(0,81fr)]">
+            <div className="relative aspect-video min-w-0 overflow-hidden rounded-xl bg-black">
+              {src ? (
+                <VideoPlayer
+                  ref={playerRef}
+                  src={src}
+                  size="md"
+                  className="absolute inset-0 size-full rounded-none"
+                />
+              ) : (
+                <div className="absolute inset-0 flex items-center justify-center px-4 text-center text-sm text-white/55">
+                  {playbackError
+                    ? "Video not ready yet"
+                    : playbackPending
+                      ? "Loading video…"
+                      : "Waiting for video…"}
+                </div>
+              )}
+              {burnSubtitles && subtitleCues.length > 0 ? (
+                <SubtitleOverlay
+                  video={mainVideo}
+                  cues={subtitleCues}
+                  look={subtitleLook}
+                />
+              ) : null}
             </div>
-          )}
-          {burnSubtitles && subtitleCues.length > 0 ? (
-            <SubtitleOverlay
-              video={mainVideo}
-              cues={subtitleCues}
-              look={subtitleLook}
-            />
-          ) : null}
-        </div>
 
-        <div
-          className="relative mx-auto aspect-[9/16] w-full max-w-[11.25rem] overflow-hidden rounded-xl border border-black/10 bg-black [container-type:size] lg:mx-0 lg:max-w-none"
-          aria-hidden
-        >
-          {src ? (
-            <video
-              ref={cropVideoRef}
-              className="absolute inset-0 size-full"
-              style={{
-                objectFit,
-                opacity: videoReady ? 1 : 0,
-                transition: "opacity 150ms ease-out",
-              }}
-              muted
-              playsInline
-              preload="metadata"
-            />
-          ) : null}
-          {burnSubtitles && subtitleCues.length > 0 ? (
-            <SubtitleOverlay
-              video={mainVideo}
-              cues={subtitleCues}
-              look={subtitleLook}
-              compact
-            />
-          ) : null}
-        </div>
+            <div
+              className="relative mx-auto aspect-[9/16] w-full max-w-[11.25rem] overflow-hidden rounded-xl border border-black/10 bg-black lg:mx-0 lg:max-w-none"
+              aria-hidden
+            >
+              {src ? (
+                <video
+                  ref={cropVideoRef}
+                  className="absolute inset-0 size-full"
+                  style={{
+                    objectFit,
+                    opacity: videoReady ? 1 : 0,
+                    transition: "opacity 150ms ease-out",
+                  }}
+                  muted
+                  playsInline
+                  preload="metadata"
+                />
+              ) : null}
+              {burnSubtitles && subtitleCues.length > 0 ? (
+                <SubtitleOverlay
+                  video={mainVideo}
+                  cues={subtitleCues}
+                  look={subtitleLook}
+                  compact
+                />
+              ) : null}
+            </div>
+          </div>
+        </main>
+
+        {settingsOpen ? (
+          <button
+            type="button"
+            aria-label="Close settings"
+            className="absolute inset-0 z-10 bg-black/50 transition-opacity supports-backdrop-filter:backdrop-blur-xs"
+            onClick={closeSettings}
+          />
+        ) : null}
       </div>
-      </main>
 
       <MediaSettingsDrawer
         open={settingsOpen}
         onOpenChange={(open) => {
-          setSettingsOpen(open)
-          if (!open) {
-            setStylePreview(null)
-            if (skipPreviewRevertRef.current) {
-              skipPreviewRevertRef.current = false
-            } else {
-              setPreviewPresetId(configQuery.data?.outputPresetId ?? null)
-            }
-          }
+          if (open) setSettingsOpen(true)
+          else closeSettings()
         }}
         config={configQuery.data}
         saving={updateConfig.isPending || styleSaving}

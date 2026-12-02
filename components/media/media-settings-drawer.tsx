@@ -341,23 +341,16 @@ export function MediaSettingsDrawer({
     })
   }
 
-  const panelWidth = "w-[min(56rem,80vw)]"
-
   return (
     <aside
       aria-hidden={!open}
       aria-label="Media settings"
       className={cn(
-        "sticky top-0 h-svh shrink-0 overflow-hidden border-border bg-background transition-[width] duration-300 ease-out",
-        open ? cn(panelWidth, "border-l") : "w-0 border-l-0"
+        "fixed inset-y-0 right-0 z-20 flex h-svh w-[min(56rem,80vw)] flex-col border-l border-border bg-background transition-transform duration-300 ease-out",
+        open ? "translate-x-0" : "pointer-events-none translate-x-full"
       )}
     >
-      <div
-        className={cn(
-          "flex h-full flex-col gap-0",
-          panelWidth
-        )}
-      >
+      <div className="flex h-full w-full flex-col gap-0">
         <div className="relative flex flex-col gap-1.5 border-b p-6 pe-14">
           <h2 className="font-heading text-sm font-medium text-foreground">
             Media settings

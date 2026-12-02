@@ -4,15 +4,9 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Separator } from "@/components/ui/separator"
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet"
 import { Switch } from "@/components/ui/switch"
+import { cn } from "@/lib/utils"
+import { XIcon } from "lucide-react"
 import {
   formatMasterSplit,
   parseMasterSplit,
@@ -292,6 +286,17 @@ export function MediaSettingsDrawer({
     onOpenChange(next)
   }
 
+  useEffect(() => {
+    if (!open) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return
+      if (saving) return
+      onOpenChange(false)
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [open, saving, onOpenChange])
+
   function save() {
     if (!config || !current || !dirty || saving) return
     const base = draftFrom(config, subtitleStyle)
@@ -336,18 +341,42 @@ export function MediaSettingsDrawer({
     })
   }
 
+  const panelWidth = "w-[min(56rem,80vw)]"
+
   return (
-    <Sheet open={open} onOpenChange={handleOpenChange}>
-      <SheetContent
-        showCloseButton
-        className="flex h-full w-[80vw]! max-w-[80vw]! flex-col gap-0 p-0 sm:max-w-[80vw]!"
+    <aside
+      aria-hidden={!open}
+      aria-label="Media settings"
+      className={cn(
+        "sticky top-0 h-svh shrink-0 overflow-hidden border-border bg-background transition-[width] duration-300 ease-out",
+        open ? cn(panelWidth, "border-l") : "w-0 border-l-0"
+      )}
+    >
+      <div
+        className={cn(
+          "flex h-full flex-col gap-0",
+          panelWidth
+        )}
       >
-        <SheetHeader className="border-b">
-          <SheetTitle>Media settings</SheetTitle>
-          <SheetDescription>
+        <div className="relative flex flex-col gap-1.5 border-b p-6 pe-14">
+          <h2 className="font-heading text-sm font-medium text-foreground">
+            Media settings
+          </h2>
+          <p className="text-xs/relaxed text-muted-foreground">
             Silence cuts, proposed clips, subtitles burn-in, and master split.
-          </SheetDescription>
-        </SheetHeader>
+          </p>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className="absolute top-4 end-4"
+            disabled={!!saving}
+            onClick={() => handleOpenChange(false)}
+            aria-label="Close settings"
+          >
+            <XIcon />
+          </Button>
+        </div>
 
         {!current ? (
           <p className="text-muted-foreground px-6 py-8">Loading…</p>
@@ -356,7 +385,7 @@ export function MediaSettingsDrawer({
             <div className="min-h-0 flex-1 overflow-auto px-6 py-8">
               <div className="grid grid-cols-1 gap-10 md:grid-cols-3">
                 <div className="space-y-1">
-                  <h2 className="font-semibold">Cuts</h2>
+                  <h3 className="font-semibold">Cuts</h3>
                   <p className="text-muted-foreground text-sm">
                     Silence detection, fillers, and padding around kept speech.
                   </p>
@@ -805,30 +834,27 @@ export function MediaSettingsDrawer({
               </div>
             </div>
 
-            <SheetFooter className="border-t">
-              <div />
-              <div className="flex gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={!!saving}
-                  onClick={() => handleOpenChange(false)}
-                >
-                  Cancel
-                </Button>
-                <Button
-                  type="button"
-                  disabled={!dirty || !!saving}
-                  onClick={save}
-                >
-                  {saving ? "Saving…" : "Save"}
-                </Button>
-              </div>
-            </SheetFooter>
+            <div className="mt-auto flex flex-row items-center justify-end gap-2 border-t p-6">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={!!saving}
+                onClick={() => handleOpenChange(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                disabled={!dirty || !!saving}
+                onClick={save}
+              >
+                {saving ? "Saving…" : "Save"}
+              </Button>
+            </div>
           </div>
         )}
-      </SheetContent>
-    </Sheet>
+      </div>
+    </aside>
   )
 }
 

@@ -282,16 +282,17 @@ export default function MediaWatchPage() {
   }
 
   return (
-    <main className="mx-auto flex max-w-6xl flex-col gap-4 p-6">
-      <div className="flex justify-end">
-        <Button
-          type="button"
-          variant="outline"
-          onClick={() => setSettingsOpen(true)}
-        >
-          Settings
-        </Button>
-      </div>
+    <div className="flex min-h-svh">
+      <main className="mx-auto flex min-w-0 max-w-6xl flex-1 flex-col gap-4 p-6">
+        <div className="flex justify-end">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => setSettingsOpen((open) => !open)}
+          >
+            Settings
+          </Button>
+        </div>
 
       {/*
         Column ratio 256fr:81fr keeps 16:9 stage and 9:16 phone at the same
@@ -354,6 +355,7 @@ export default function MediaWatchPage() {
           ) : null}
         </div>
       </div>
+      </main>
 
       <MediaSettingsDrawer
         open={settingsOpen}
@@ -447,6 +449,6 @@ export default function MediaWatchPage() {
           })()
         }}
       />
-    </main>
+    </div>
   )
 }

@@ -34,6 +34,7 @@ import {
 } from "@/lib/subtitle-styles/hooks"
 import { getSubtitleStyle } from "@/lib/subtitle-styles/api"
 import {
+  CAPTION_GOOGLE_FONTS_HREF,
   cueLayoutFromStyle,
   DEFAULT_SUBTITLE_STYLE,
   draftFromSubtitleStyle,
@@ -44,6 +45,19 @@ import { useMediaTranscript } from "@/lib/transcript/hooks"
 import { cuesFromTranscriptAndTimeline } from "@/lib/watch/subtitle-cues"
 import { useParams } from "next/navigation"
 import { useEffect, useMemo, useRef, useState } from "react"
+
+function useCaptionPreviewFonts(enabled: boolean) {
+  useEffect(() => {
+    if (!enabled) return
+    const id = "studio-caption-fonts"
+    if (document.getElementById(id)) return
+    const link = document.createElement("link")
+    link.id = id
+    link.rel = "stylesheet"
+    link.href = CAPTION_GOOGLE_FONTS_HREF
+    document.head.appendChild(link)
+  }, [enabled])
+}
 
 function previewObjectFit(
   preset: OutputPreset | null
@@ -94,6 +108,7 @@ export default function MediaWatchPage() {
   const { data: presets = [] } = useOutputPresets()
 
   const burnSubtitles = !!configQuery.data?.burnSubtitles
+  useCaptionPreviewFonts(burnSubtitles)
   const linkedStyleId = configQuery.data?.subtitleStyleId ?? null
   const styleQuery = useSubtitleStyle(
     burnSubtitles ? linkedStyleId : null

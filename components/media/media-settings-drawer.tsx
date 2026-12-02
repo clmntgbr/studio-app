@@ -626,12 +626,25 @@ export function MediaSettingsDrawer({
                           className={SELECT_CLASS_NAME}
                           disabled={!!saving}
                           value={current.fontFamily}
+                          style={{
+                            fontFamily: `"${current.fontFamily}", sans-serif`,
+                            fontWeight:
+                              WORKER_FONTS.find((f) => f.id === current.fontFamily)
+                                ?.weight ?? 400,
+                          }}
                           onChange={(e) =>
                             update({ fontFamily: e.target.value })
                           }
                         >
                           {WORKER_FONTS.map((f) => (
-                            <option key={f.id} value={f.id}>
+                            <option
+                              key={f.id}
+                              value={f.id}
+                              style={{
+                                fontFamily: `"${f.id}", sans-serif`,
+                                fontWeight: f.weight,
+                              }}
+                            >
                               {f.label}
                             </option>
                           ))}

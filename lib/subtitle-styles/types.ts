@@ -39,12 +39,33 @@ export type SubtitleStylePatch = {
   settings?: SubtitleStyleSettings
 }
 
-/** Fonts installed on the render worker (ttf-dejavu). */
+/**
+ * Fonts available for burn-in (worker `FONTS_DIR`) and Watch preview.
+ * Heavy OFL faces are preferred for karaoke; DejaVu remains the default.
+ */
 export const WORKER_FONTS = [
-  { id: "DejaVu Sans", label: "DejaVu Sans" },
-  { id: "DejaVu Serif", label: "DejaVu Serif" },
-  { id: "DejaVu Sans Mono", label: "DejaVu Sans Mono" },
+  { id: "DejaVu Sans", label: "DejaVu Sans", weight: 400 },
+  { id: "DejaVu Serif", label: "DejaVu Serif", weight: 400 },
+  { id: "DejaVu Sans Mono", label: "DejaVu Sans Mono", weight: 400 },
+  { id: "Anton", label: "Anton", weight: 400 },
+  { id: "Archivo Black", label: "Archivo Black", weight: 400 },
+  { id: "Bebas Neue", label: "Bebas Neue", weight: 400 },
+  { id: "Black Ops One", label: "Black Ops One", weight: 400 },
+  { id: "Russo One", label: "Russo One", weight: 400 },
+  { id: "Montserrat", label: "Montserrat Black", weight: 900 },
+  { id: "Poppins", label: "Poppins Black", weight: 900 },
 ] as const
+
+export type WorkerFontId = (typeof WORKER_FONTS)[number]["id"]
+
+export function workerFontWeight(fontFamily: string): number {
+  const hit = WORKER_FONTS.find((f) => f.id === fontFamily)
+  return hit?.weight ?? 700
+}
+
+/** Google Fonts CSS2 URL for Watch overlay preview (OFL heavies only). */
+export const CAPTION_GOOGLE_FONTS_HREF =
+  "https://fonts.googleapis.com/css2?family=Anton&family=Archivo+Black&family=Bebas+Neue&family=Black+Ops+One&family=Montserrat:wght@900&family=Poppins:wght@900&family=Russo+One&display=swap"
 
 export const DEFAULT_SUBTITLE_STYLE: Omit<SubtitleStyle, "id" | "createdAt"> = {
   name: "Default",

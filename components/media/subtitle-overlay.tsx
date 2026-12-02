@@ -1,5 +1,6 @@
 "use client"
 
+import { workerFontWeight } from "@/lib/subtitle-styles/types"
 import { cn } from "@/lib/utils"
 import {
   activeWordIndex,
@@ -102,9 +103,11 @@ export function SubtitleOverlay({
   const { cue, active } = frame
   // Match ASS {\an5\pos(x, PlayResY * p/100)}: center of the line at p% from top.
   const topPct = Math.max(0, Math.min(100, look.verticalPercent))
-  // ASS Fontsize is in PlayResY units (default 1080). Scale with container height.
-  const fontCqh = (look.fontSize / 1080) * 100
-  const outlineCqh = (Math.max(0, look.outlineSize) / 1080) * 100
+  // ASS Fontsize is in PlayResY units (default 1080) → CSS px for the stage.
+  const cssSize = compact
+    ? Math.max(9, Math.round(look.fontSize * 0.14))
+    : Math.max(14, Math.round(look.fontSize * 0.28))
+  const fontWeight = workerFontWeight(look.fontFamily)
 
   return (
     <div
@@ -120,20 +123,15 @@ export function SubtitleOverlay({
     >
       <p
         className={cn(
-          "max-w-[94%] text-center font-normal tracking-normal",
+          "max-w-[94%] text-center tracking-normal",
           look.uppercase && "uppercase"
         )}
         style={{
           fontFamily: `"${look.fontFamily}", "Helvetica Neue", Arial, sans-serif`,
-          fontSize: compact
-            ? `max(9px, ${fontCqh}cqh)`
-            : `max(12px, ${fontCqh}cqh)`,
+          fontWeight,
+          fontSize: cssSize,
           lineHeight: 1.2,
-          // Approximate ASS Outline thickness in container height units.
-          textShadow: outlineShadow(
-            look.outlineColor,
-            Math.max(1, Math.round((outlineCqh / 100) * (compact ? 180 : 360)))
-          ),
+          textShadow: outlineShadow(look.outlineColor, look.outlineSize),
         }}
       >
         {cue.words.map((w, i) => {

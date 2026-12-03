@@ -129,6 +129,7 @@ export type MediaConfiguration = {
   masterSplit: string
   burnSubtitles: boolean
   renderMaster: boolean
+  blurFill: boolean
   outputPresetId?: string | null
   subtitleStyleId?: string | null
   updatedAt: string
@@ -149,6 +150,7 @@ export type MediaConfigurationPatch = {
   masterSplit?: string
   burnSubtitles?: boolean
   renderMaster?: boolean
+  blurFill?: boolean
   outputPresetId?: string | null
   subtitleStyleId?: string | null
 }

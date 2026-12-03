@@ -29,6 +29,7 @@ import {
   useUpdateMediaConfiguration,
 } from "@/lib/media/hooks"
 import {
+  isBlurFillEligible,
   pickDefaultPreset,
   previewAspectStyle,
 } from "@/lib/output-presets/format"
@@ -136,6 +137,7 @@ export function TimelineEditor({ mediaId }: { mediaId: string }) {
   const [renderingClips, setRenderingClips] = useState(false)
   const [burnSubtitles, setBurnSubtitles] = useState(false)
   const [renderMaster, setRenderMaster] = useState(true)
+  const [blurFill, setBlurFill] = useState(false)
   const [renderPrefsHydrated, setRenderPrefsHydrated] = useState(false)
 
   const [preview, setPreview] = useState<Timeline | null>(null)
@@ -145,6 +147,7 @@ export function TimelineEditor({ mediaId }: { mediaId: string }) {
   const [playing, setPlaying] = useState(false)
   const [sourceVideo, setSourceVideo] = useState<HTMLVideoElement | null>(null)
   const [shortVideo, setShortVideo] = useState<HTMLVideoElement | null>(null)
+  const [blurVideo, setBlurVideo] = useState<HTMLVideoElement | null>(null)
   const [sourceClock, setSourceClock] = useState("00:00")
   const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null)
   const [videoError, setVideoError] = useState<string | null>(null)
@@ -260,11 +263,19 @@ export function TimelineEditor({ mediaId }: { mediaId: string }) {
           // ignore
         }
       }
+      if (blurVideo && Math.abs(blurVideo.currentTime - next) > 0.35) {
+        try {
+          blurVideo.currentTime = next
+        } catch {
+          // ignore
+        }
+      }
     })
   }, [
     playback.data?.url,
     player.subscribe,
     shortVideo,
+    blurVideo,
     outputDurationMs,
     sourceDurationMs,
   ])
@@ -277,10 +288,23 @@ export function TimelineEditor({ mediaId }: { mediaId: string }) {
   }, [playback.data?.url, shortVideo])
 
   useEffect(() => {
+    if (!blurVideo || !playback.data?.url) return
+    if (blurVideo.getAttribute("src") !== playback.data.url) {
+      blurVideo.src = playback.data.url
+    }
+  }, [playback.data?.url, blurVideo])
+
+  useEffect(() => {
     if (!shortVideo) return
     if (playing && shortVideo.paused) void shortVideo.play().catch(() => {})
     if (!playing && !shortVideo.paused) shortVideo.pause()
   }, [playing, shortVideo])
+
+  useEffect(() => {
+    if (!blurVideo) return
+    if (playing && blurVideo.paused) void blurVideo.play().catch(() => {})
+    if (!playing && !blurVideo.paused) blurVideo.pause()
+  }, [playing, blurVideo])
 
   // Spacebar play/pause when editor is focused.
   useEffect(() => {
@@ -326,12 +350,14 @@ export function TimelineEditor({ mediaId }: { mediaId: string }) {
     setSelectedPresetId(null)
     setBurnSubtitles(false)
     setRenderMaster(true)
+    setBlurFill(false)
   }, [mediaId])
 
   useEffect(() => {
     if (renderPrefsHydrated || !configQuery.data) return
     setBurnSubtitles(!!configQuery.data.burnSubtitles)
     setRenderMaster(configQuery.data.renderMaster !== false)
+    setBlurFill(!!configQuery.data.blurFill)
     if (configQuery.data.outputPresetId) {
       setSelectedPresetId(configQuery.data.outputPresetId)
     }
@@ -362,6 +388,7 @@ export function TimelineEditor({ mediaId }: { mediaId: string }) {
     media.data?.width,
     media.data?.height
   )
+  const showBlurFill = blurFill && isBlurFillEligible(selectedPreset)
 
   const onTimelineRealtime = useCallback(() => {
     if (!awaitingRebuildRef.current) return
@@ -553,6 +580,19 @@ export function TimelineEditor({ mediaId }: { mediaId: string }) {
       setRenderMaster(!next)
       setActionError(
         err instanceof Error ? err.message : "Failed to save render master"
+      )
+    }
+  }
+
+  async function onBlurFillChange(next: boolean) {
+    setBlurFill(next)
+    if (!mediaId) return
+    try {
+      await updateConfig.mutateAsync({ blurFill: next })
+    } catch (err) {
+      setBlurFill(!next)
+      setActionError(
+        err instanceof Error ? err.message : "Failed to save blur fill"
       )
     }
   }
@@ -1025,14 +1065,30 @@ export function TimelineEditor({ mediaId }: { mediaId: string }) {
                 style={{ aspectRatio: outputFrame.aspectRatio }}
               >
                 {playback.data?.url ? (
-                  <video
-                    ref={setShortVideo}
-                    className="size-full"
-                    style={{ objectFit: outputFrame.objectFit }}
-                    playsInline
-                    muted
-                    preload="metadata"
-                  />
+                  <>
+                    {showBlurFill ? (
+                      <video
+                        ref={setBlurVideo}
+                        className="pointer-events-none absolute inset-0 size-full scale-110 object-cover opacity-90 blur-2xl"
+                        playsInline
+                        muted
+                        preload="metadata"
+                        aria-hidden
+                      />
+                    ) : null}
+                    <video
+                      ref={setShortVideo}
+                      className="relative size-full"
+                      style={{
+                        objectFit: showBlurFill
+                          ? "contain"
+                          : outputFrame.objectFit,
+                      }}
+                      playsInline
+                      muted
+                      preload="metadata"
+                    />
+                  </>
                 ) : (
                   <div className="flex size-full items-center justify-center text-[11px] text-[#8b93a7]">
                     waiting
@@ -1205,6 +1261,23 @@ export function TimelineEditor({ mediaId }: { mediaId: string }) {
             onSelect={onSelectPreset}
             disabled={busy}
           />
+          {isBlurFillEligible(selectedPreset) ? (
+            <label className="flex cursor-pointer items-center gap-2 text-[11px] text-[#f2f4f8]">
+              <input
+                type="checkbox"
+                className="accent-[#b8ff3c]"
+                checked={blurFill}
+                disabled={busy || updateConfig.isPending}
+                onChange={(e) => void onBlurFillChange(e.target.checked)}
+              />
+              <span>
+                Fond flouté
+                <span className="mt-0.5 block text-[10px] text-[#8b93a7]">
+                  Bandes remplies avec un flou de la vidéo (export inclus).
+                </span>
+              </span>
+            </label>
+          ) : null}
           <label className="flex cursor-pointer items-center gap-2 text-[11px] text-[#f2f4f8]">
             <input
               type="checkbox"

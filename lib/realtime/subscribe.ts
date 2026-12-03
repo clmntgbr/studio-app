@@ -83,20 +83,12 @@ async function connect(mediaId: string) {
       },
     })
 
-    const onPublication = (data: unknown) => {
-      for (const handler of handlers) handler(data)
-    }
-
-    const userSub = next.newSubscription(connection.channel)
-    userSub.on("publication", (ctx) => onPublication(ctx.data))
-    userSub.subscribe()
-
-    const mediaChannel = `media:${mediaId}`
-    if (mediaChannel !== connection.channel) {
-      const mediaSub = next.newSubscription(mediaChannel)
-      mediaSub.on("publication", (ctx) => onPublication(ctx.data))
-      mediaSub.subscribe()
-    }
+    // JWT `channels` claim creates server-side subscriptions. Those publications
+    // arrive on the client, not on Subscription objects from newSubscription().
+    // Client-side subscribe() is denied (no allow_subscribe_for_client).
+    next.on("publication", (ctx) => {
+      for (const handler of handlers) handler(ctx.data)
+    })
 
     next.connect()
     if (activeMediaId !== mediaId) {

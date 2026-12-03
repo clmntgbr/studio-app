@@ -103,6 +103,16 @@ export function renderKindForPreset(preset: OutputPreset): string {
   return formatFamily(preset) === "audio" ? "audio" : "master"
 }
 
+/** Matches API EffectiveCropMode: letterbox landscape + crop none. */
+export function isBlurFillEligible(preset: OutputPreset | null | undefined): boolean {
+  if (!preset) return false
+  if (preset.cropMode !== "none") return false
+  if (preset.width > 0 && preset.height > 0) {
+    return preset.width > preset.height
+  }
+  return formatFamily(preset) === "landscape"
+}
+
 /**
  * One-click chips: Master + named profiles + one vertical + audio.
  * Skips near-duplicates (e.g. Short vertical when Vertical 9:16 exists).

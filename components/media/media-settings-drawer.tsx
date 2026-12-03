@@ -16,6 +16,7 @@ import type { Clip, MediaConfiguration } from "@/lib/media/types"
 import {
   curatedPresets,
   formatLabel,
+  isBlurFillEligible,
 } from "@/lib/output-presets/format"
 import type { OutputPreset } from "@/lib/output-presets/types"
 import {
@@ -55,6 +56,7 @@ type Draft = {
   falseStartsEnabled: boolean
   burnSubtitles: boolean
   renderMaster: boolean
+  blurFill: boolean
   outputPresetId: string | null
   subtitleStyleId: string | null
   splitMode: MasterSplitMode
@@ -98,6 +100,7 @@ function draftFrom(
     falseStartsEnabled: cfg.falseStartsEnabled,
     burnSubtitles: cfg.burnSubtitles,
     renderMaster: cfg.renderMaster !== false,
+    blurFill: !!cfg.blurFill,
     outputPresetId: cfg.outputPresetId ?? null,
     subtitleStyleId: cfg.subtitleStyleId ?? null,
     splitMode: split.mode,
@@ -158,6 +161,7 @@ export type MediaSettingsSavePayload = {
     falseStartsEnabled: boolean
     burnSubtitles: boolean
     renderMaster: boolean
+    blurFill: boolean
     outputPresetId: string | null
     subtitleStyleId?: string | null
     masterSplit: string
@@ -315,6 +319,7 @@ export function MediaSettingsDrawer({
         falseStartsEnabled: current.falseStartsEnabled,
         burnSubtitles: current.burnSubtitles,
         renderMaster: current.renderMaster,
+        blurFill: current.blurFill,
         outputPresetId: current.outputPresetId,
         subtitleStyleId: current.subtitleStyleId,
         masterSplit: formatMasterSplit({
@@ -596,6 +601,22 @@ export function MediaSettingsDrawer({
                       update({ renderMaster })
                     }
                   />
+
+                  {(() => {
+                    const selected = formatItems.find(
+                      (p) => p.id === current.outputPresetId
+                    )
+                    if (!isBlurFillEligible(selected)) return null
+                    return (
+                      <SwitchRow
+                        id="blur-fill"
+                        label="Fond flouté"
+                        checked={current.blurFill}
+                        disabled={!!saving}
+                        onCheckedChange={(blurFill) => update({ blurFill })}
+                      />
+                    )
+                  })()}
 
                   <SwitchRow
                     id="burn-subtitles"
@@ -889,6 +910,7 @@ function SwitchRow({
     </div>
   )
 }
+
 
 function SliderRow({
   id,

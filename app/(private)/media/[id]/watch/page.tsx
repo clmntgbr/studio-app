@@ -22,6 +22,7 @@ import {
 import { useMediaEvents } from "@/lib/media/use-media-events"
 import {
   formatFamily,
+  isBlurFillEligible,
   pickDefaultPreset,
 } from "@/lib/output-presets/format"
 import type { OutputPreset } from "@/lib/output-presets/types"
@@ -45,6 +46,55 @@ import { useMediaTranscript } from "@/lib/transcript/hooks"
 import { cuesFromTranscriptAndTimeline } from "@/lib/watch/subtitle-cues"
 import { useParams } from "next/navigation"
 import { useEffect, useMemo, useRef, useState } from "react"
+
+function BlurFillLayer({
+  src,
+  mainVideo,
+}: {
+  src: string
+  mainVideo: HTMLVideoElement | null
+}) {
+  const blurRef = useRef<HTMLVideoElement>(null)
+
+  useEffect(() => {
+    const blur = blurRef.current
+    if (!blur || !mainVideo) return
+    const sync = () => {
+      try {
+        if (Math.abs(blur.currentTime - mainVideo.currentTime) > 0.25) {
+          blur.currentTime = mainVideo.currentTime
+        }
+      } catch {
+        // ignore seek race
+      }
+      if (!mainVideo.paused && blur.paused) void blur.play().catch(() => {})
+      if (mainVideo.paused && !blur.paused) blur.pause()
+    }
+    sync()
+    mainVideo.addEventListener("timeupdate", sync)
+    mainVideo.addEventListener("play", sync)
+    mainVideo.addEventListener("pause", sync)
+    mainVideo.addEventListener("seeked", sync)
+    return () => {
+      mainVideo.removeEventListener("timeupdate", sync)
+      mainVideo.removeEventListener("play", sync)
+      mainVideo.removeEventListener("pause", sync)
+      mainVideo.removeEventListener("seeked", sync)
+    }
+  }, [mainVideo, src])
+
+  return (
+    <video
+      ref={blurRef}
+      src={src}
+      className="pointer-events-none absolute inset-0 size-full scale-110 object-cover opacity-90 blur-2xl"
+      muted
+      playsInline
+      preload="metadata"
+      aria-hidden
+    />
+  )
+}
 
 function useCaptionPreviewFonts(enabled: boolean) {
   useEffect(() => {
@@ -192,6 +242,8 @@ export default function MediaWatchPage() {
   ])
 
   const objectFit = previewObjectFit(selectedPreset)
+  const showBlurFill =
+    !!configQuery.data?.blurFill && isBlurFillEligible(selectedPreset)
 
   const src = playback.data?.url ?? null
   const playbackPending = playback.isPending && !src
@@ -332,6 +384,9 @@ export default function MediaWatchPage() {
           */}
           <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,256fr)_minmax(0,81fr)]">
             <div className="relative aspect-video min-w-0 overflow-hidden rounded-xl bg-black">
+              {src && showBlurFill ? (
+                <BlurFillLayer src={src} mainVideo={mainVideo} />
+              ) : null}
               {src ? (
                 <VideoPlayer
                   ref={playerRef}

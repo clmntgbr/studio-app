@@ -616,6 +616,7 @@ export function TimelineEditor({ mediaId }: { mediaId: string }) {
       paddingBeforeMs?: number
       paddingAfterMs?: number
       silenceMinDurationMs?: number
+      cutContextMs?: number
       fillersEnabled?: boolean
       repetitionsEnabled?: boolean
     }

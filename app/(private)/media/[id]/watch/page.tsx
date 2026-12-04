@@ -363,9 +363,11 @@ export default function MediaWatchPage() {
       <div
         className={
           settingsOpen
-            ? "relative min-h-svh w-full transition-transform duration-300 ease-out -translate-x-[min(56rem,80vw)]"
-            : "relative min-h-svh w-full transition-transform duration-300 ease-out translate-x-0"
+            ? "relative min-h-svh w-full pointer-events-none select-none"
+            : "relative min-h-svh w-full"
         }
+        inert={settingsOpen ? true : undefined}
+        aria-hidden={settingsOpen || undefined}
       >
         <main className="mx-auto flex max-w-6xl flex-col gap-4 p-6">
           <div className="flex justify-end">
@@ -442,14 +444,6 @@ export default function MediaWatchPage() {
           </div>
         </main>
 
-        {settingsOpen ? (
-          <button
-            type="button"
-            aria-label="Close settings"
-            className="absolute inset-0 z-10 bg-black/50 transition-opacity supports-backdrop-filter:backdrop-blur-xs"
-            onClick={closeSettings}
-          />
-        ) : null}
       </div>
 
       <MediaSettingsDrawer
@@ -458,6 +452,7 @@ export default function MediaWatchPage() {
           if (open) setSettingsOpen(true)
           else closeSettings()
         }}
+        onClose={closeSettings}
         config={configQuery.data}
         saving={updateConfig.isPending || styleSaving}
         presets={presets}

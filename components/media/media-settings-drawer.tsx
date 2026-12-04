@@ -44,6 +44,7 @@ const DETECTION_LEVELS = [
 const PADDING_BEFORE = { min: 0, max: 400, step: 10 }
 const PADDING_AFTER = { min: 0, max: 500, step: 10 }
 const MIN_SILENCE = { min: 100, max: 2000, step: 50 }
+const CUT_CONTEXT = { min: 0, max: 15000, step: 500 }
 
 type Draft = {
   silenceEnabled: boolean
@@ -51,6 +52,7 @@ type Draft = {
   paddingBeforeMs: number
   paddingAfterMs: number
   silenceMinDurationMs: number
+  cutContextMs: number
   fillersEnabled: boolean
   repetitionsEnabled: boolean
   falseStartsEnabled: boolean
@@ -95,6 +97,7 @@ function draftFrom(
     paddingBeforeMs: cfg.paddingBeforeMs,
     paddingAfterMs: cfg.paddingAfterMs,
     silenceMinDurationMs: cfg.silenceMinDurationMs,
+    cutContextMs: cfg.cutContextMs ?? 5000,
     fillersEnabled: cfg.fillersEnabled,
     repetitionsEnabled: cfg.repetitionsEnabled,
     falseStartsEnabled: cfg.falseStartsEnabled,
@@ -129,6 +132,7 @@ function silenceChanged(base: Draft, current: Draft) {
     current.paddingBeforeMs !== base.paddingBeforeMs ||
     current.paddingAfterMs !== base.paddingAfterMs ||
     current.silenceMinDurationMs !== base.silenceMinDurationMs ||
+    current.cutContextMs !== base.cutContextMs ||
     current.fillersEnabled !== base.fillersEnabled ||
     current.repetitionsEnabled !== base.repetitionsEnabled ||
     current.falseStartsEnabled !== base.falseStartsEnabled
@@ -156,6 +160,7 @@ export type MediaSettingsSavePayload = {
     paddingBeforeMs: number
     paddingAfterMs: number
     silenceMinDurationMs: number
+    cutContextMs: number
     fillersEnabled: boolean
     repetitionsEnabled: boolean
     falseStartsEnabled: boolean
@@ -184,6 +189,7 @@ export type MediaSettingsSavePayload = {
 export function MediaSettingsDrawer({
   open,
   onOpenChange,
+  onClose,
   config,
   saving,
   onSave,
@@ -200,6 +206,8 @@ export function MediaSettingsDrawer({
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
+  /** Optional explicit close (backdrop click). Falls back to onOpenChange(false). */
+  onClose?: () => void
   config: MediaConfiguration | null | undefined
   saving?: boolean
   onSave: (payload: MediaSettingsSavePayload) => void
@@ -314,6 +322,7 @@ export function MediaSettingsDrawer({
         paddingBeforeMs: current.paddingBeforeMs,
         paddingAfterMs: current.paddingAfterMs,
         silenceMinDurationMs: current.silenceMinDurationMs,
+        cutContextMs: current.cutContextMs,
         fillersEnabled: current.fillersEnabled,
         repetitionsEnabled: current.repetitionsEnabled,
         falseStartsEnabled: current.falseStartsEnabled,
@@ -346,12 +355,27 @@ export function MediaSettingsDrawer({
     })
   }
 
+  function close() {
+    if (saving) return
+    if (onClose) onClose()
+    else onOpenChange(false)
+  }
+
   return (
+    <>
+      {open ? (
+        <button
+          type="button"
+          aria-label="Close settings"
+          className="fixed inset-0 z-40 bg-black/50 supports-backdrop-filter:backdrop-blur-xs"
+          onClick={close}
+        />
+      ) : null}
     <aside
       aria-hidden={!open}
       aria-label="Media settings"
       className={cn(
-        "fixed inset-y-0 right-0 z-20 flex h-svh w-[min(56rem,80vw)] flex-col border-l border-border bg-background transition-transform duration-300 ease-out",
+        "fixed inset-y-0 right-0 z-50 flex h-svh w-[min(56rem,80vw)] flex-col border-l border-border bg-background transition-transform duration-300 ease-out",
         open ? "translate-x-0" : "pointer-events-none translate-x-full"
       )}
     >
@@ -486,6 +510,17 @@ export function MediaSettingsDrawer({
                     onChange={(silenceMinDurationMs) =>
                       update({ silenceMinDurationMs })
                     }
+                  />
+                  <SliderRow
+                    id="cut-context"
+                    label="Reprendre avant la coupe"
+                    valueLabel={formatSeconds(current.cutContextMs)}
+                    min={CUT_CONTEXT.min}
+                    max={CUT_CONTEXT.max}
+                    step={CUT_CONTEXT.step}
+                    value={current.cutContextMs}
+                    disabled={!!saving}
+                    onChange={(cutContextMs) => update({ cutContextMs })}
                   />
                 </div>
               </div>
@@ -884,7 +919,7 @@ export function MediaSettingsDrawer({
                 type="button"
                 variant="outline"
                 disabled={!!saving}
-                onClick={() => handleOpenChange(false)}
+                onClick={close}
               >
                 Cancel
               </Button>
@@ -900,6 +935,7 @@ export function MediaSettingsDrawer({
         )}
       </div>
     </aside>
+    </>
   )
 }
 

@@ -18,6 +18,7 @@ const DETECTION_LEVELS = [
 const PADDING_BEFORE = { min: 0, max: 400, step: 10 }
 const PADDING_AFTER = { min: 0, max: 500, step: 10 }
 const MIN_SILENCE = { min: 100, max: 2000, step: 50 }
+const CUT_CONTEXT = { min: 0, max: 15000, step: 500 }
 
 type Draft = {
   silenceEnabled: boolean
@@ -25,6 +26,7 @@ type Draft = {
   paddingBeforeMs: number
   paddingAfterMs: number
   silenceMinDurationMs: number
+  cutContextMs: number
   fillersEnabled: boolean
   repetitionsEnabled: boolean
 }
@@ -36,6 +38,7 @@ function draftFrom(cfg: MediaConfiguration): Draft {
     paddingBeforeMs: cfg.paddingBeforeMs,
     paddingAfterMs: cfg.paddingAfterMs,
     silenceMinDurationMs: cfg.silenceMinDurationMs,
+    cutContextMs: cfg.cutContextMs ?? 5000,
     fillersEnabled: cfg.fillersEnabled,
     repetitionsEnabled: cfg.repetitionsEnabled,
   }
@@ -52,6 +55,7 @@ export type SilenceApplyPayload = {
     paddingBeforeMs: number
     paddingAfterMs: number
     silenceMinDurationMs: number
+    cutContextMs: number
     fillersEnabled: boolean
     repetitionsEnabled: boolean
   }
@@ -88,6 +92,7 @@ export function SilenceDrawer({
       current.paddingBeforeMs !== base.paddingBeforeMs ||
       current.paddingAfterMs !== base.paddingAfterMs ||
       current.silenceMinDurationMs !== base.silenceMinDurationMs ||
+      current.cutContextMs !== base.cutContextMs ||
       current.fillersEnabled !== base.fillersEnabled ||
       current.repetitionsEnabled !== base.repetitionsEnabled
     )
@@ -121,6 +126,7 @@ export function SilenceDrawer({
         paddingBeforeMs: current.paddingBeforeMs,
         paddingAfterMs: current.paddingAfterMs,
         silenceMinDurationMs: current.silenceMinDurationMs,
+        cutContextMs: current.cutContextMs,
         fillersEnabled: current.fillersEnabled,
         repetitionsEnabled: current.repetitionsEnabled,
       },
@@ -248,6 +254,16 @@ export function SilenceDrawer({
                     onChange={(silenceMinDurationMs) =>
                       update({ silenceMinDurationMs })
                     }
+                  />
+                  <SliderField
+                    label="Reprendre avant la coupe"
+                    valueLabel={formatSeconds(current.cutContextMs)}
+                    min={CUT_CONTEXT.min}
+                    max={CUT_CONTEXT.max}
+                    step={CUT_CONTEXT.step}
+                    value={current.cutContextMs}
+                    disabled={!!saving}
+                    onChange={(cutContextMs) => update({ cutContextMs })}
                   />
                 </div>
               </>

@@ -603,18 +603,36 @@ export function MediaSettingsDrawer({
                   />
 
                   {(() => {
-                    const selected = formatItems.find(
-                      (p) => p.id === current.outputPresetId
+                    const selected =
+                      formatItems.find((p) => p.id === current.outputPresetId) ??
+                      formatItems.find((p) => isBlurFillEligible(p))
+                    const eligible = isBlurFillEligible(
+                      formatItems.find((p) => p.id === current.outputPresetId)
                     )
-                    if (!isBlurFillEligible(selected)) return null
+                    const hasLandscape = formatItems.some((p) =>
+                      isBlurFillEligible(p)
+                    )
+                    if (!hasLandscape) return null
                     return (
-                      <SwitchRow
-                        id="blur-fill"
-                        label="Fond flouté"
-                        checked={current.blurFill}
-                        disabled={!!saving}
-                        onCheckedChange={(blurFill) => update({ blurFill })}
-                      />
+                      <div className="space-y-1">
+                        <SwitchRow
+                          id="blur-fill"
+                          label="Fond flouté"
+                          checked={current.blurFill && eligible}
+                          disabled={!!saving || !eligible}
+                          onCheckedChange={(blurFill) => {
+                            if (!eligible) return
+                            update({ blurFill })
+                          }}
+                        />
+                        {!eligible ? (
+                          <p className="text-muted-foreground text-xs">
+                            Choisis un format paysage (ex.{" "}
+                            {selected ? formatLabel(selected) : "Master"}) pour
+                            activer le fond flouté.
+                          </p>
+                        ) : null}
+                      </div>
                     )
                   })()}
 

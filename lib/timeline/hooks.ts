@@ -9,6 +9,13 @@ export function useMediaTimeline(mediaId: string | null) {
     queryKey: queryKeys.timeline.byMedia(mediaId ?? ""),
     queryFn: () => getMediaTimeline(mediaId as string),
     enabled: !!mediaId,
+    // Keep last good timeline visible while a silence reanalyze rebuilds.
+    placeholderData: (previous) => previous,
+    retry: (count, err) => {
+      const msg = err instanceof Error ? err.message.toLowerCase() : ""
+      if (msg.includes("not found")) return false
+      return count < 2
+    },
   })
 }
 

@@ -921,10 +921,11 @@ export function TimelineEditor({ mediaId }: { mediaId: string }) {
           {actionOk}
         </div>
       ) : null}
-      {(actionError || error) && (
+      {(actionError || (error && !awaitingRebuild)) && (
         <div className="cf-panel shrink-0 border-[#ff4d9a55] px-3 py-2 text-[12px] text-[#ff4d9a]">
           {actionError ?? (error as Error).message}
-          {(error as Error | null)?.message?.toLowerCase().includes("not found")
+          {!actionError &&
+          (error as Error | null)?.message?.toLowerCase().includes("not found")
             ? " — run Rebuild after detections."
             : ""}
         </div>
@@ -1260,24 +1261,9 @@ export function TimelineEditor({ mediaId }: { mediaId: string }) {
             selectedId={selectedPreset?.id ?? null}
             onSelect={onSelectPreset}
             disabled={busy}
+            blurFill={blurFill}
+            onBlurFillChange={(next) => void onBlurFillChange(next)}
           />
-          {isBlurFillEligible(selectedPreset) ? (
-            <label className="flex cursor-pointer items-center gap-2 text-[11px] text-[#f2f4f8]">
-              <input
-                type="checkbox"
-                className="accent-[#b8ff3c]"
-                checked={blurFill}
-                disabled={busy || updateConfig.isPending}
-                onChange={(e) => void onBlurFillChange(e.target.checked)}
-              />
-              <span>
-                Fond flouté
-                <span className="mt-0.5 block text-[10px] text-[#8b93a7]">
-                  Bandes remplies avec un flou de la vidéo (export inclus).
-                </span>
-              </span>
-            </label>
-          ) : null}
           <label className="flex cursor-pointer items-center gap-2 text-[11px] text-[#f2f4f8]">
             <input
               type="checkbox"

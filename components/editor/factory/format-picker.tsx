@@ -4,6 +4,7 @@ import {
   curatedPresets,
   formatFamily,
   formatLabel,
+  isBlurFillEligible,
 } from "@/lib/output-presets/format"
 import type { OutputPreset } from "@/lib/output-presets/types"
 
@@ -36,13 +37,20 @@ export function FormatPicker({
   selectedId,
   onSelect,
   disabled,
+  blurFill,
+  onBlurFillChange,
 }: {
   presets: OutputPreset[]
   selectedId: string | null
   onSelect: (preset: OutputPreset) => void
   disabled?: boolean
+  blurFill?: boolean
+  onBlurFillChange?: (next: boolean) => void
 }) {
   const items = curatedPresets(presets)
+  const selected = items.find((p) => p.id === selectedId) ?? null
+  const blurEligible = isBlurFillEligible(selected)
+  const hasLandscape = items.some((p) => isBlurFillEligible(p))
 
   if (!items.length) {
     return (
@@ -85,6 +93,31 @@ export function FormatPicker({
           )
         })}
       </div>
+      {hasLandscape && onBlurFillChange ? (
+        <label
+          className={`flex items-start gap-2 border-t border-[#232733] pt-2 text-[11px] ${
+            blurEligible
+              ? "cursor-pointer text-[#f2f4f8]"
+              : "cursor-not-allowed text-[#8b93a7]"
+          }`}
+        >
+          <input
+            type="checkbox"
+            className="mt-0.5 accent-[#b8ff3c]"
+            checked={!!blurFill && blurEligible}
+            disabled={disabled || !blurEligible}
+            onChange={(e) => onBlurFillChange(e.target.checked)}
+          />
+          <span>
+            Fond flouté
+            <span className="mt-0.5 block text-[10px] text-[#8b93a7]">
+              {blurEligible
+                ? "Bandes remplies avec un flou de la vidéo (export inclus)."
+                : "Choisis d’abord un format paysage (Master / YouTube / Podcast / Vlog)."}
+            </span>
+          </span>
+        </label>
+      ) : null}
     </div>
   )
 }

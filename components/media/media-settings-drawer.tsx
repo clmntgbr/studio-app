@@ -366,7 +366,7 @@ export function MediaSettingsDrawer({
       aria-hidden={!open}
       aria-label="Media settings"
       className={cn(
-        "fixed inset-y-0 right-0 z-50 flex h-svh w-[min(56rem,80vw)] flex-col border-l border-border bg-background transition-transform duration-300 ease-out",
+        "tl-theme fixed inset-y-0 right-0 z-50 flex h-svh w-[min(56rem,80vw)] flex-col border-l border-border bg-background text-foreground transition-transform duration-300 ease-out",
         open ? "translate-x-0" : "pointer-events-none translate-x-full"
       )}
     >
@@ -442,7 +442,7 @@ export function MediaSettingsDrawer({
                             <span className="flex min-w-0 items-start gap-3">
                               <input
                                 type="checkbox"
-                                className="mt-1"
+                                className="accent-primary mt-1"
                                 checked={c.selected}
                                 disabled={!!clipsToggling || !onToggleClip}
                                 onChange={(e) =>
@@ -500,6 +500,7 @@ export function MediaSettingsDrawer({
                               type="button"
                               size="sm"
                               variant={active ? "default" : "outline"}
+                              className="rounded-full"
                               disabled={!!saving}
                               title={`${preset.name} · ${preset.aspectRatio}`}
                               onClick={() => {
@@ -750,6 +751,7 @@ export function MediaSettingsDrawer({
                           variant={
                             current.splitMode === mode ? "default" : "outline"
                           }
+                          className="rounded-full"
                           disabled={!!saving}
                           onClick={() => update({ splitMode: mode })}
                         >

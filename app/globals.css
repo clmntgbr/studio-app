@@ -127,3 +127,113 @@
     @apply font-sans;
     }
 }
+
+/* Intelligent timeline (watch page): AutoTrim-style palette, light + dark. */
+:root {
+    --tl-bg: #ffffff;
+    --tl-fg: #141210;
+    --tl-border: #ebe7e3;
+    --tl-surface: #f6f4f2;
+    --tl-surface-border: #e4dfda;
+    --tl-panel: #fdf2ec;
+    --tl-orange: #fb603a;
+    --tl-orange-text: #e2492a;
+    --tl-hatch: #ebe5e0;
+    --tl-hatch-stripe: #dcd4cd;
+    --tl-bar-cut: #bcb2a9;
+    --tl-label: #6f6962;
+    --tl-ruler: #9a928a;
+    --tl-tick-major: #d6d1cc;
+    --tl-tick-minor: #e9e5e1;
+    --tl-icon: #6f6962;
+    --tl-badge-text: #140b07;
+    --tl-playhead: #141210;
+}
+
+.dark {
+    --tl-bg: #0c0b0c;
+    --tl-fg: #ffffff;
+    --tl-border: #1f1c19;
+    --tl-surface: #151312;
+    --tl-surface-border: #282321;
+    --tl-panel: #150f0c;
+    --tl-orange: #fb603a;
+    --tl-orange-text: #ff643c;
+    --tl-hatch: #2a2522;
+    --tl-hatch-stripe: #3b342f;
+    --tl-bar-cut: #5b534d;
+    --tl-label: #b5b1ab;
+    --tl-ruler: #7a736c;
+    --tl-tick-major: #2d2c2d;
+    --tl-tick-minor: #222122;
+    --tl-icon: #9a958e;
+    --tl-badge-text: #0c0b0c;
+    --tl-playhead: #ffffff;
+}
+
+/* Settings drawer: remap shadcn tokens onto the timeline palette. */
+.tl-theme {
+    --background: var(--tl-bg);
+    --foreground: var(--tl-fg);
+    --card: var(--tl-surface);
+    --card-foreground: var(--tl-fg);
+    --popover: var(--tl-bg);
+    --popover-foreground: var(--tl-fg);
+    --primary: var(--tl-orange);
+    --primary-foreground: var(--tl-badge-text);
+    --secondary: var(--tl-surface);
+    --secondary-foreground: var(--tl-fg);
+    --muted: var(--tl-surface);
+    --muted-foreground: var(--tl-label);
+    --accent: var(--tl-surface);
+    --accent-foreground: var(--tl-fg);
+    --border: var(--tl-border);
+    --input: var(--tl-surface-border);
+    --ring: var(--tl-orange);
+}
+
+/* Drawer range inputs: Chrome picks a dark track for a light accent, so draw our own. */
+.tl-theme input[type="range"] {
+    appearance: none;
+    height: 16px;
+    padding: 0;
+    border: 0;
+    box-shadow: none;
+    background: transparent;
+    cursor: pointer;
+}
+.tl-theme input[type="range"]:disabled {
+    cursor: default;
+}
+.tl-theme input[type="range"]::-webkit-slider-runnable-track {
+    height: 4px;
+    border-radius: 9999px;
+    background: var(--tl-surface-border);
+}
+.tl-theme input[type="range"]::-webkit-slider-thumb {
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    margin-top: -5px;
+    border-radius: 9999px;
+    border: 2px solid var(--tl-bg);
+    background: var(--tl-orange);
+    box-shadow: 0 0 0 1px var(--tl-surface-border);
+}
+.tl-theme input[type="range"]::-moz-range-track {
+    height: 4px;
+    border-radius: 9999px;
+    background: var(--tl-surface-border);
+}
+.tl-theme input[type="range"]::-moz-range-progress {
+    height: 4px;
+    border-radius: 9999px;
+    background: var(--tl-orange);
+}
+.tl-theme input[type="range"]::-moz-range-thumb {
+    width: 10px;
+    height: 10px;
+    border-radius: 9999px;
+    border: 2px solid var(--tl-bg);
+    background: var(--tl-orange);
+}

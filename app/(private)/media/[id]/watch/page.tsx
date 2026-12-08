@@ -53,6 +53,19 @@ import { cuesFromTranscriptAndTimeline } from "@/lib/watch/subtitle-cues"
 import { useParams } from "next/navigation"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
+/**
+ * True when the main video is really moving forward: not paused, not seeking
+ * and with enough data buffered. Mirrors (crop preview, blur fill) follow this
+ * so they freeze while the main player is loading instead of running ahead.
+ */
+function isAdvancing(video: HTMLVideoElement) {
+  return (
+    !video.paused &&
+    !video.seeking &&
+    video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA
+  )
+}
+
 function BlurFillLayer({
   src,
   mainVideo,
@@ -73,19 +86,28 @@ function BlurFillLayer({
       } catch {
         // ignore seek race
       }
-      if (!mainVideo.paused && blur.paused) void blur.play().catch(() => {})
-      if (mainVideo.paused && !blur.paused) blur.pause()
+      if (isAdvancing(mainVideo)) {
+        if (blur.paused) void blur.play().catch(() => {})
+      } else if (!blur.paused) {
+        blur.pause()
+      }
     }
     sync()
     mainVideo.addEventListener("timeupdate", sync)
     mainVideo.addEventListener("play", sync)
     mainVideo.addEventListener("pause", sync)
     mainVideo.addEventListener("seeked", sync)
+    mainVideo.addEventListener("seeking", sync)
+    mainVideo.addEventListener("waiting", sync)
+    mainVideo.addEventListener("playing", sync)
     return () => {
       mainVideo.removeEventListener("timeupdate", sync)
       mainVideo.removeEventListener("play", sync)
       mainVideo.removeEventListener("pause", sync)
       mainVideo.removeEventListener("seeked", sync)
+      mainVideo.removeEventListener("seeking", sync)
+      mainVideo.removeEventListener("waiting", sync)
+      mainVideo.removeEventListener("playing", sync)
     }
   }, [mainVideo, src])
 
@@ -392,20 +414,33 @@ export default function MediaWatchPage() {
 
     const followPlay = () => {
       syncTime(true)
-      void cropVideo.play().catch(() => undefined)
+      if (isAdvancing(mainVideo)) {
+        void cropVideo.play().catch(() => undefined)
+      }
     }
     const followPause = () => cropVideo.pause()
-    const followSeek = () => syncTime(true)
+    // Main is loading (buffering or mid-seek): freeze like it does.
+    const followStall = () => cropVideo.pause()
+    const followSeek = () => {
+      syncTime(true)
+      if (isAdvancing(mainVideo)) {
+        void cropVideo.play().catch(() => undefined)
+      }
+    }
     const followRate = () => {
       cropVideo.playbackRate = mainVideo.playbackRate
     }
     const followTime = () => {
-      if (!mainVideo.paused) syncTime(false)
+      if (!isAdvancing(mainVideo)) return
+      syncTime(false)
+      if (cropVideo.paused) void cropVideo.play().catch(() => undefined)
     }
 
     mainVideo.addEventListener("play", followPlay)
     mainVideo.addEventListener("playing", followPlay)
     mainVideo.addEventListener("pause", followPause)
+    mainVideo.addEventListener("waiting", followStall)
+    mainVideo.addEventListener("seeking", followStall)
     mainVideo.addEventListener("seeked", followSeek)
     mainVideo.addEventListener("ratechange", followRate)
     mainVideo.addEventListener("timeupdate", followTime)
@@ -416,6 +451,8 @@ export default function MediaWatchPage() {
       mainVideo.removeEventListener("play", followPlay)
       mainVideo.removeEventListener("playing", followPlay)
       mainVideo.removeEventListener("pause", followPause)
+      mainVideo.removeEventListener("waiting", followStall)
+      mainVideo.removeEventListener("seeking", followStall)
       mainVideo.removeEventListener("seeked", followSeek)
       mainVideo.removeEventListener("ratechange", followRate)
       mainVideo.removeEventListener("timeupdate", followTime)
@@ -540,8 +577,6 @@ export default function MediaWatchPage() {
                 playing={playing}
                 subscribe={timelinePlayer.subscribe}
                 onSeekSource={(ms) => timelinePlayer.seekAndPlay(ms)}
-                onSeekOutput={(ms) => timelinePlayer.seekOutput(ms)}
-                onTogglePlayback={timelinePlayer.togglePlayback}
                 onPreviewDecision={(decision) =>
                   timelinePlayer.previewSourceRange(
                     decision.sourceStartMs,
@@ -550,7 +585,7 @@ export default function MediaWatchPage() {
                 }
               />
             ) : (
-              <div className="rounded-xl border border-[#2a2a2a] bg-[#121212] px-5 py-8 text-center text-sm text-[#8a8a8a]">
+              <div className="rounded-xl border border-(--tl-border) bg-(--tl-bg) px-5 py-8 text-center text-sm text-(--tl-ruler)">
                 {timelineQuery.isPending
                   ? "Loading timeline…"
                   : "Timeline not ready — save silence settings to rebuild the edit."}

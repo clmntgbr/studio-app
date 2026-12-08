@@ -102,12 +102,12 @@ export function SilenceSettingsPanel({
           <h4 className="text-sm font-semibold">
             Silence threshold
             {value.thresholdMode === "manual" ? (
-              <span className="text-primary ms-2 font-semibold tabular-nums">
+              <span className="text-(--tl-orange-text) ms-2 font-semibold tabular-nums">
                 {thresholdDb} dB
               </span>
             ) : null}
           </h4>
-          <div className="bg-muted flex rounded-full p-0.5 text-xs font-medium">
+          <div className="flex rounded-full border border-(--tl-surface-border) bg-(--tl-surface) p-0.5 text-xs font-medium">
             <button
               type="button"
               disabled={off}
@@ -162,7 +162,7 @@ export function SilenceSettingsPanel({
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-3">
                 <Label htmlFor="detection-level">Detection level</Label>
-                <span className="text-primary text-xs font-medium">
+                <span className="text-(--tl-orange-text) text-xs font-medium">
                   {DETECTION_LEVELS[detectionIndex]?.label}
                 </span>
               </div>
@@ -272,7 +272,7 @@ export function SilenceSettingsPanel({
         <div className="space-y-3">
           <h4 className="text-sm font-semibold">
             Minimum silence{" "}
-            <span className="text-primary tabular-nums">
+            <span className="text-(--tl-orange-text) tabular-nums">
               {formatSilenceSeconds(value.silenceMinDurationMs)}
             </span>
           </h4>
@@ -298,7 +298,7 @@ export function SilenceSettingsPanel({
         <div className="space-y-3">
           <h4 className="text-sm font-semibold">
             Minimum speech{" "}
-            <span className="text-primary tabular-nums">
+            <span className="text-(--tl-orange-text) tabular-nums">
               {formatSilenceSeconds(value.speechMinDurationMs)}
             </span>
           </h4>
@@ -400,7 +400,7 @@ function LabeledSlider({
         <div className="flex items-center justify-between gap-3">
           {label ? <Label htmlFor={id}>{label}</Label> : <span />}
           {valueLabel ? (
-            <span className="text-primary text-xs font-medium tabular-nums">
+            <span className="text-(--tl-orange-text) text-xs font-medium tabular-nums">
               {valueLabel}
             </span>
           ) : null}
@@ -439,7 +439,7 @@ function ThresholdWaveform({
   return (
     <svg
       viewBox="0 0 320 80"
-      className="bg-muted/60 h-20 w-full rounded-lg"
+      className="bg-(--tl-panel) h-20 w-full rounded-lg"
       aria-hidden
     >
       <defs>
@@ -450,12 +450,13 @@ function ThresholdWaveform({
           patternUnits="userSpaceOnUse"
           patternTransform="rotate(45)"
         >
+          <rect width="6" height="6" className="fill-(--tl-hatch)" />
           <line
             x1="0"
             y1="0"
             x2="0"
             y2="6"
-            className="stroke-muted-foreground/35"
+            className="stroke-(--tl-hatch-stripe)"
             strokeWidth="1.5"
           />
         </pattern>
@@ -484,7 +485,7 @@ function ThresholdWaveform({
             width="10"
             height={h}
             rx="2"
-            className={silent ? "fill-muted-foreground/40" : "fill-primary"}
+            className={silent ? "fill-(--tl-bar-cut)" : "fill-primary"}
           />
         )
       })}
@@ -522,7 +523,7 @@ function PaddingWaveform({
   return (
     <svg
       viewBox="0 0 320 72"
-      className="bg-muted/60 h-16 w-full rounded-lg"
+      className="bg-(--tl-panel) h-16 w-full rounded-lg"
       aria-hidden
     >
       <defs>
@@ -533,12 +534,13 @@ function PaddingWaveform({
           patternUnits="userSpaceOnUse"
           patternTransform="rotate(45)"
         >
+          <rect width="6" height="6" className="fill-(--tl-hatch)" />
           <line
             x1="0"
             y1="0"
             x2="0"
             y2="6"
-            className="stroke-muted-foreground/35"
+            className="stroke-(--tl-hatch-stripe)"
             strokeWidth="1.5"
           />
         </pattern>
@@ -556,14 +558,14 @@ function PaddingWaveform({
         y="8"
         width={before}
         height="56"
-        className="fill-muted-foreground/25"
+        className="fill-(--tl-hatch)"
       />
       <rect
         x={262 - after}
         y="8"
         width={after}
         height="56"
-        className="fill-muted-foreground/25"
+        className="fill-(--tl-hatch)"
       />
       {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => {
         const h = 24 + ((i * 17) % 28)
@@ -587,7 +589,7 @@ function FilterWaveform({ kind }: { kind: "silence" | "speech" }) {
   return (
     <svg
       viewBox="0 0 320 64"
-      className="bg-muted/60 h-14 w-full rounded-lg"
+      className="bg-(--tl-panel) h-14 w-full rounded-lg"
       aria-hidden
     >
       <defs>
@@ -598,12 +600,13 @@ function FilterWaveform({ kind }: { kind: "silence" | "speech" }) {
           patternUnits="userSpaceOnUse"
           patternTransform="rotate(45)"
         >
+          <rect width="6" height="6" className="fill-(--tl-hatch)" />
           <line
             x1="0"
             y1="0"
             x2="0"
             y2="6"
-            className="stroke-muted-foreground/35"
+            className="stroke-(--tl-hatch-stripe)"
             strokeWidth="1.5"
           />
         </pattern>
@@ -632,7 +635,7 @@ function FilterWaveform({ kind }: { kind: "silence" | "speech" }) {
         width="120"
         height="28"
       >
-        <div className="bg-background/90 text-foreground rounded-md px-2 py-1 text-center text-[10px] font-medium shadow-sm">
+        <div className="rounded-md border border-(--tl-surface-border) bg-(--tl-surface) px-2 py-1 text-center text-[10px] font-medium text-(--tl-fg)">
           {kind === "silence"
             ? "Silences merged"
             : "Short segments removed"}

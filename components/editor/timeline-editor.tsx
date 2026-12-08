@@ -612,10 +612,13 @@ export function TimelineEditor({ mediaId }: { mediaId: string }) {
   async function onSaveSilence(payload: {
     patch: {
       silenceEnabled?: boolean
+      thresholdMode?: string
+      silenceThresholdDb?: number | null
       detectionLevel?: string
       paddingBeforeMs?: number
       paddingAfterMs?: number
       silenceMinDurationMs?: number
+      speechMinDurationMs?: number
       cutContextMs?: number
       fillersEnabled?: boolean
       repetitionsEnabled?: boolean

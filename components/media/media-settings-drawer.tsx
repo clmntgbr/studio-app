@@ -5,6 +5,11 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Separator } from "@/components/ui/separator"
 import { Switch } from "@/components/ui/switch"
+import {
+  DEFAULT_MANUAL_THRESHOLD_DB,
+  SilenceSettingsPanel,
+  type SilenceDraft,
+} from "@/components/media/silence-settings-panel"
 import { cn } from "@/lib/utils"
 import { XIcon } from "lucide-react"
 import {
@@ -35,27 +40,7 @@ const FIELD_CLASS_NAME = "h-9 bg-background dark:bg-background"
 const SELECT_CLASS_NAME =
   "h-9 w-full rounded-md border border-input bg-background px-2 text-xs/relaxed outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 disabled:opacity-50 dark:bg-background"
 
-const DETECTION_LEVELS = [
-  { id: "gentle", label: "Gentle" },
-  { id: "standard", label: "Standard" },
-  { id: "aggressive", label: "Aggressive" },
-] as const
-
-const PADDING_BEFORE = { min: 0, max: 400, step: 10 }
-const PADDING_AFTER = { min: 0, max: 500, step: 10 }
-const MIN_SILENCE = { min: 100, max: 2000, step: 50 }
-const CUT_CONTEXT = { min: 0, max: 15000, step: 500 }
-
-type Draft = {
-  silenceEnabled: boolean
-  detectionLevel: string
-  paddingBeforeMs: number
-  paddingAfterMs: number
-  silenceMinDurationMs: number
-  cutContextMs: number
-  fillersEnabled: boolean
-  repetitionsEnabled: boolean
-  falseStartsEnabled: boolean
+type Draft = SilenceDraft & {
   burnSubtitles: boolean
   renderMaster: boolean
   blurFill: boolean
@@ -93,11 +78,15 @@ function draftFrom(
   const split = parseMasterSplit(cfg.masterSplit)
   return {
     silenceEnabled: cfg.silenceEnabled,
-    detectionLevel: cfg.detectionLevel || "standard",
+    thresholdMode: cfg.thresholdMode === "manual" ? "manual" : "auto",
+    silenceThresholdDb:
+      cfg.silenceThresholdDb ?? DEFAULT_MANUAL_THRESHOLD_DB,
+    detectionLevel: cfg.detectionLevel || "aggressive",
     paddingBeforeMs: cfg.paddingBeforeMs,
     paddingAfterMs: cfg.paddingAfterMs,
     silenceMinDurationMs: cfg.silenceMinDurationMs,
-    cutContextMs: cfg.cutContextMs ?? 5000,
+    speechMinDurationMs: cfg.speechMinDurationMs ?? 300,
+    cutContextMs: cfg.cutContextMs ?? 250,
     fillersEnabled: cfg.fillersEnabled,
     repetitionsEnabled: cfg.repetitionsEnabled,
     falseStartsEnabled: cfg.falseStartsEnabled,
@@ -121,17 +110,16 @@ function draftFrom(
   }
 }
 
-function formatSeconds(ms: number) {
-  return `${(ms / 1000).toFixed(2)}s`
-}
-
 function silenceChanged(base: Draft, current: Draft) {
   return (
     current.silenceEnabled !== base.silenceEnabled ||
+    current.thresholdMode !== base.thresholdMode ||
+    current.silenceThresholdDb !== base.silenceThresholdDb ||
     current.detectionLevel !== base.detectionLevel ||
     current.paddingBeforeMs !== base.paddingBeforeMs ||
     current.paddingAfterMs !== base.paddingAfterMs ||
     current.silenceMinDurationMs !== base.silenceMinDurationMs ||
+    current.speechMinDurationMs !== base.speechMinDurationMs ||
     current.cutContextMs !== base.cutContextMs ||
     current.fillersEnabled !== base.fillersEnabled ||
     current.repetitionsEnabled !== base.repetitionsEnabled ||
@@ -156,10 +144,13 @@ function styleLookChanged(base: Draft, current: Draft) {
 export type MediaSettingsSavePayload = {
   patch: {
     silenceEnabled: boolean
+    thresholdMode: string
+    silenceThresholdDb: number | null
     detectionLevel: string
     paddingBeforeMs: number
     paddingAfterMs: number
     silenceMinDurationMs: number
+    speechMinDurationMs: number
     cutContextMs: number
     fillersEnabled: boolean
     repetitionsEnabled: boolean
@@ -257,12 +248,6 @@ export function MediaSettingsDrawer({
     )
   }, [config, current, subtitleStyle])
 
-  const detectionIndex = (() => {
-    if (!current) return 1
-    const idx = DETECTION_LEVELS.findIndex((l) => l.id === current.detectionLevel)
-    return idx >= 0 ? idx : 1
-  })()
-
   function update(next: Partial<Draft>) {
     if (saving || !current) return
     const merged = { ...current, ...next }
@@ -318,10 +303,16 @@ export function MediaSettingsDrawer({
     onSave({
       patch: {
         silenceEnabled: current.silenceEnabled,
+        thresholdMode: current.thresholdMode,
+        silenceThresholdDb:
+          current.thresholdMode === "manual"
+            ? current.silenceThresholdDb
+            : null,
         detectionLevel: current.detectionLevel,
         paddingBeforeMs: current.paddingBeforeMs,
         paddingAfterMs: current.paddingAfterMs,
         silenceMinDurationMs: current.silenceMinDurationMs,
+        speechMinDurationMs: current.speechMinDurationMs,
         cutContextMs: current.cutContextMs,
         fillersEnabled: current.fillersEnabled,
         repetitionsEnabled: current.repetitionsEnabled,
@@ -412,115 +403,12 @@ export function MediaSettingsDrawer({
                     Silence detection, fillers, and padding around kept speech.
                   </p>
                 </div>
-                <div className="flex flex-col gap-6 md:col-span-2">
-                  <SwitchRow
-                    id="silence-enabled"
-                    label="Silence"
-                    checked={current.silenceEnabled}
+                <div className="md:col-span-2">
+                  <SilenceSettingsPanel
+                    value={current}
                     disabled={!!saving}
-                    onCheckedChange={(silenceEnabled) =>
-                      update({ silenceEnabled })
-                    }
-                  />
-                  <SwitchRow
-                    id="fillers-enabled"
-                    label="Fillers"
-                    checked={current.fillersEnabled}
-                    disabled={!!saving}
-                    onCheckedChange={(fillersEnabled) =>
-                      update({ fillersEnabled })
-                    }
-                  />
-                  <SwitchRow
-                    id="repetitions-enabled"
-                    label="Repetitions"
-                    checked={current.repetitionsEnabled}
-                    disabled={!!saving}
-                    onCheckedChange={(repetitionsEnabled) =>
-                      update({ repetitionsEnabled })
-                    }
-                  />
-                  <SwitchRow
-                    id="false-starts-enabled"
-                    label="False starts"
-                    checked={current.falseStartsEnabled}
-                    disabled={!!saving}
-                    onCheckedChange={(falseStartsEnabled) =>
-                      update({ falseStartsEnabled })
-                    }
-                  />
-
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between gap-3">
-                      <Label htmlFor="detection-level">Detection level</Label>
-                      <span className="text-muted-foreground text-xs">
-                        {DETECTION_LEVELS[detectionIndex]?.label}
-                      </span>
-                    </div>
-                    <input
-                      id="detection-level"
-                      type="range"
-                      min={0}
-                      max={DETECTION_LEVELS.length - 1}
-                      step={1}
-                      value={detectionIndex}
-                      disabled={!!saving}
-                      className="w-full accent-primary"
-                      onChange={(event) =>
-                        update({
-                          detectionLevel:
-                            DETECTION_LEVELS[Number(event.target.value)]?.id ??
-                            "standard",
-                        })
-                      }
-                    />
-                  </div>
-
-                  <SliderRow
-                    id="padding-before"
-                    label="Padding before"
-                    valueLabel={formatSeconds(current.paddingBeforeMs)}
-                    min={PADDING_BEFORE.min}
-                    max={PADDING_BEFORE.max}
-                    step={PADDING_BEFORE.step}
-                    value={current.paddingBeforeMs}
-                    disabled={!!saving || !current.silenceEnabled}
-                    onChange={(paddingBeforeMs) => update({ paddingBeforeMs })}
-                  />
-                  <SliderRow
-                    id="padding-after"
-                    label="Padding after"
-                    valueLabel={formatSeconds(current.paddingAfterMs)}
-                    min={PADDING_AFTER.min}
-                    max={PADDING_AFTER.max}
-                    step={PADDING_AFTER.step}
-                    value={current.paddingAfterMs}
-                    disabled={!!saving || !current.silenceEnabled}
-                    onChange={(paddingAfterMs) => update({ paddingAfterMs })}
-                  />
-                  <SliderRow
-                    id="min-silence"
-                    label="Min silence"
-                    valueLabel={formatSeconds(current.silenceMinDurationMs)}
-                    min={MIN_SILENCE.min}
-                    max={MIN_SILENCE.max}
-                    step={MIN_SILENCE.step}
-                    value={current.silenceMinDurationMs}
-                    disabled={!!saving || !current.silenceEnabled}
-                    onChange={(silenceMinDurationMs) =>
-                      update({ silenceMinDurationMs })
-                    }
-                  />
-                  <SliderRow
-                    id="cut-context"
-                    label="Reprendre avant la coupe"
-                    valueLabel={formatSeconds(current.cutContextMs)}
-                    min={CUT_CONTEXT.min}
-                    max={CUT_CONTEXT.max}
-                    step={CUT_CONTEXT.step}
-                    value={current.cutContextMs}
-                    disabled={!!saving}
-                    onChange={(cutContextMs) => update({ cutContextMs })}
+                    showFalseStarts
+                    onChange={update}
                   />
                 </div>
               </div>
@@ -966,46 +854,3 @@ function SwitchRow({
 }
 
 
-function SliderRow({
-  id,
-  label,
-  valueLabel,
-  min,
-  max,
-  step,
-  value,
-  disabled,
-  onChange,
-}: {
-  id: string
-  label: string
-  valueLabel: string
-  min: number
-  max: number
-  step: number
-  value: number
-  disabled?: boolean
-  onChange: (value: number) => void
-}) {
-  return (
-    <div className={`space-y-2 ${disabled ? "opacity-50" : ""}`}>
-      <div className="flex items-center justify-between gap-3">
-        <Label htmlFor={id}>{label}</Label>
-        <span className="text-muted-foreground text-xs tabular-nums">
-          {valueLabel}
-        </span>
-      </div>
-      <input
-        id={id}
-        type="range"
-        min={min}
-        max={max}
-        step={step}
-        value={value}
-        disabled={disabled}
-        className="w-full accent-primary"
-        onChange={(event) => onChange(Number(event.target.value))}
-      />
-    </div>
-  )
-}

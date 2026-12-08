@@ -119,7 +119,7 @@ export type MediaConfiguration = {
   paddingBeforeMs: number
   paddingAfterMs: number
   speechMinDurationMs: number
-  /** After a cut, next keep starts this many ms earlier (0 = off). Default 5000. */
+  /** After a cut, next keep starts this many ms earlier (0 = off). Default 250. */
   cutContextMs: number
   fillersEnabled: boolean
   repetitionsEnabled: boolean

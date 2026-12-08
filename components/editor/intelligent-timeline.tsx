@@ -1,32 +1,34 @@
 "use client"
 
-import { Button } from "@/components/ui/button"
-import { formatClock } from "@/lib/editor/timeline-mapper"
+import { SynthWaveform } from "@/components/editor/factory/synth-waveform"
 import type { PlaybackTime } from "@/lib/editor/use-timeline-player"
 import type { EditorDecision } from "@/lib/editor/types"
 import type { TimelineSegment } from "@/lib/timeline/types"
 import { cn } from "@/lib/utils"
-import {
-  AudioLines,
-  Clapperboard,
-  Layers,
-  ZoomIn,
-  ZoomOut,
-} from "lucide-react"
+import { Pause, Play } from "lucide-react"
 import {
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
-  type ReactNode,
+  type PointerEvent as ReactPointerEvent,
 } from "react"
 
 const MIN_ZOOM = 1
-const MAX_ZOOM = 48
+const MAX_ZOOM = 80
+const DEFAULT_ZOOM = 12
+
+const ORANGE = "#ff6b35"
+const ORANGE_SELECTED = "#c44a1f"
+const ORANGE_SOFT = "#ff8f66"
+const BG = "#121212"
+const MUTED = "#8a8a8a"
+const LINE = "#2a2a2a"
+const WAVE_BG = "#161616"
 
 const TICK_STEPS_MS = [
-  1_000, 2_000, 5_000, 10_000, 15_000, 30_000, 60_000, 120_000, 300_000, 600_000,
+  1_000, 2_000, 5_000, 10_000, 15_000, 30_000, 60_000, 120_000,
 ]
 
 function clampZoom(value: number) {
@@ -36,14 +38,14 @@ function clampZoom(value: number) {
 function sourceSpan(startMs: number, endMs: number, durationMs: number) {
   return {
     left: `${(startMs / durationMs) * 100}%`,
-    width: `${Math.max(0.2, ((endMs - startMs) / durationMs) * 100)}%`,
+    width: `${Math.max(0.06, ((endMs - startMs) / durationMs) * 100)}%`,
   }
 }
 
 function tickStepMs(durationMs: number, zoom: number, viewportWidth: number) {
-  if (durationMs <= 0 || viewportWidth <= 0 || zoom <= 0) return 30_000
+  if (durationMs <= 0 || viewportWidth <= 0 || zoom <= 0) return 10_000
   const pxPerMs = (viewportWidth * zoom) / durationMs
-  const target = 80 / pxPerMs
+  const target = 56 / pxPerMs
   return (
     TICK_STEPS_MS.find((step) => step >= target) ??
     TICK_STEPS_MS[TICK_STEPS_MS.length - 1]
@@ -57,83 +59,220 @@ function timeTicks(durationMs: number, stepMs: number) {
   return ticks
 }
 
-function decisionChipClass(decision: EditorDecision) {
-  if (decision.effectiveAction === "keep") {
-    return "border-emerald-200 bg-emerald-50 text-emerald-800"
+function sumMs(items: { sourceStartMs: number; sourceEndMs: number }[]) {
+  return items.reduce(
+    (sum, item) => sum + Math.max(0, item.sourceEndMs - item.sourceStartMs),
+    0
+  )
+}
+
+/** `00:00` / `26:47` — always pad minutes. */
+function formatClockPad(ms: number) {
+  const total = Math.max(0, Math.floor(ms / 1000))
+  const h = Math.floor(total / 3600)
+  const m = Math.floor((total % 3600) / 60)
+  const s = total % 60
+  if (h > 0) {
+    return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`
   }
-  switch (decision.type) {
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`
+}
+
+/** French units: `21,4 s` / `0 s`. */
+function formatFrSeconds(ms: number) {
+  const s = Math.max(0, ms) / 1000
+  const rounded = Math.round(s * 10) / 10
+  if (rounded < 60) {
+    const text =
+      rounded % 1 === 0
+        ? String(Math.round(rounded))
+        : rounded.toFixed(1).replace(".", ",")
+    return `${text} s`
+  }
+  return formatClockPad(ms)
+}
+
+/** Cut badges: `-1,1 s`. */
+function formatCutBadge(ms: number) {
+  const s = Math.max(0, ms) / 1000
+  const rounded = Math.round(s * 10) / 10
+  const text =
+    rounded % 1 === 0
+      ? String(Math.round(rounded))
+      : rounded.toFixed(1).replace(".", ",")
+  return `-${text} s`
+}
+
+function cutKindLabel(type: string) {
+  switch (type) {
     case "silence":
-      return "border-emerald-200 bg-emerald-100 text-emerald-900"
+      return "Silence"
     case "filler":
-      return "border-orange-200 bg-orange-100 text-orange-900"
+      return "Hésitation"
     case "repetition":
+      return "Répétition"
     case "false_start":
-      return "border-sky-200 bg-sky-100 text-sky-900"
+      return "Faux départ"
     default:
-      return "border-orange-200 bg-orange-100 text-orange-900"
+      return type
   }
+}
+
+type EffectiveCut = {
+  id: string
+  type: string
+  label: string
+  sourceStartMs: number
+  sourceEndMs: number
+  preview: EditorDecision | null
+}
+
+/** Gaps between KEEP segments — what playback actually skips. */
+function effectiveCutsFromSegments(
+  segments: TimelineSegment[],
+  durationMs: number,
+  decisions: EditorDecision[]
+): EffectiveCut[] {
+  if (durationMs <= 0 || segments.length === 0) return []
+
+  const sorted = segments
+    .slice()
+    .sort((a, b) => a.sourceStartMs - b.sourceStartMs)
+  const gaps: { start: number; end: number }[] = []
+  let cursor = 0
+  for (const segment of sorted) {
+    if (segment.sourceStartMs > cursor + 1) {
+      gaps.push({ start: cursor, end: segment.sourceStartMs })
+    }
+    cursor = Math.max(cursor, segment.sourceEndMs)
+  }
+  if (cursor < durationMs - 1) {
+    gaps.push({ start: cursor, end: durationMs })
+  }
+
+  const removes = decisions.filter((d) => d.effectiveAction === "remove")
+
+  return gaps.map((gap, index) => {
+    const overlapping = removes.filter(
+      (d) => d.sourceEndMs > gap.start && d.sourceStartMs < gap.end
+    )
+    let silenceScore = 0
+    let hesitationScore = 0
+    let best: EditorDecision | null = null
+    let bestOverlap = 0
+    for (const d of overlapping) {
+      const overlap =
+        Math.min(d.sourceEndMs, gap.end) - Math.max(d.sourceStartMs, gap.start)
+      if (overlap <= 0) continue
+      if (d.type === "silence") silenceScore += overlap
+      else hesitationScore += overlap
+      if (overlap > bestOverlap) {
+        bestOverlap = overlap
+        best = d
+      }
+    }
+    const type =
+      hesitationScore > silenceScore
+        ? (best?.type ?? "filler")
+        : "silence"
+    return {
+      id: best?.id ?? `gap-${index}-${gap.start}`,
+      type,
+      label: cutKindLabel(type),
+      sourceStartMs: gap.start,
+      sourceEndMs: gap.end,
+      preview: best,
+    }
+  })
 }
 
 export function IntelligentTimeline({
   durationMs,
+  outputDurationMs,
   segments,
   decisions,
   playing,
   subscribe,
   onSeekSource,
+  onSeekOutput,
+  onTogglePlayback,
   onPreviewDecision,
 }: {
   durationMs: number
+  outputDurationMs: number
   segments: TimelineSegment[]
   decisions: EditorDecision[]
   playing: boolean
   subscribe: (listener: (time: PlaybackTime) => void) => () => void
   onSeekSource: (sourceMs: number) => void
+  onSeekOutput: (outputMs: number) => void
+  onTogglePlayback: () => void
   onPreviewDecision: (decision: EditorDecision) => void
 }) {
-  const [zoom, setZoom] = useState(MIN_ZOOM)
+  const [zoom, setZoom] = useState(DEFAULT_ZOOM)
   const [viewportWidth, setViewportWidth] = useState(0)
+  const [viewLeftRatio, setViewLeftRatio] = useState(0)
+  const [viewWidthRatio, setViewWidthRatio] = useState(1)
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [playheadLabel, setPlayheadLabel] = useState("0:00")
+  const [clockLabel, setClockLabel] = useState("00:00 / 00:00")
+  const [progressRatio, setProgressRatio] = useState(0)
 
   const viewportRef = useRef<HTMLDivElement>(null)
   const trackRef = useRef<HTMLDivElement>(null)
   const playheadRef = useRef<HTMLDivElement>(null)
+  const minimapRef = useRef<HTMLDivElement>(null)
   const zoomRef = useRef(zoom)
   const followRef = useRef(playing)
   const userScrolledRef = useRef(false)
   const programmaticScrollRef = useRef(false)
-  const scrollLeftRef = useRef(0)
   const playheadRatioRef = useRef(0)
+  const dragMinimapRef = useRef<{
+    pointerId: number
+    mode: "window" | "seek"
+    grabOffsetRatio: number
+  } | null>(null)
 
-  const removed = useMemo(
-    () => decisions.filter((d) => d.effectiveAction !== "keep"),
-    [decisions]
+  // Orange blocks = gaps actually removed from KEEP (not every raw detection).
+  // With cutContext, thousands of detections can collapse into a few real cuts.
+  const cuts = useMemo(
+    () => effectiveCutsFromSegments(segments, durationMs, decisions),
+    [segments, durationMs, decisions]
   )
-  const silences = useMemo(
-    () => removed.filter((d) => d.type === "silence"),
-    [removed]
+  const silenceCuts = useMemo(
+    () => cuts.filter((c) => c.type === "silence"),
+    [cuts]
   )
-  const fillers = useMemo(
-    () => removed.filter((d) => d.type === "filler"),
-    [removed]
+  const hesitationCuts = useMemo(
+    () => cuts.filter((c) => c.type !== "silence"),
+    [cuts]
   )
-  const repetitions = useMemo(
-    () =>
-      removed.filter(
-        (d) => d.type === "repetition" || d.type === "false_start"
-      ),
-    [removed]
-  )
-  const detectionUpper = silences
-  const detectionLower = useMemo(
-    () => [...fillers, ...repetitions],
-    [fillers, repetitions]
-  )
+
+  const keepMs =
+    outputDurationMs > 0
+      ? outputDurationMs
+      : segments.reduce(
+          (sum, s) => sum + Math.max(0, s.outputEndMs - s.outputStartMs),
+          0
+        )
+  const silenceMs = sumMs(silenceCuts)
+  const hesitationMs = sumMs(hesitationCuts)
+  const clockTotalMs = keepMs > 0 ? keepMs : durationMs
 
   const stepMs = tickStepMs(durationMs, zoom, viewportWidth)
   const ticks = timeTicks(durationMs, stepMs)
-  const zoomPercent = Math.round(zoom * 100)
+
+  const syncViewportWindow = useCallback(() => {
+    const viewport = viewportRef.current
+    const track = trackRef.current
+    if (!viewport || !track || track.offsetWidth <= 0) return
+    const widthRatio = Math.min(1, viewport.clientWidth / track.offsetWidth)
+    const leftRatio = Math.min(
+      1 - widthRatio,
+      Math.max(0, viewport.scrollLeft / track.offsetWidth)
+    )
+    setViewWidthRatio(widthRatio)
+    setViewLeftRatio(leftRatio)
+  }, [])
 
   useEffect(() => {
     zoomRef.current = zoom
@@ -145,17 +284,28 @@ export function IntelligentTimeline({
   }, [playing])
 
   useEffect(() => {
+    setClockLabel(`00:00 / ${formatClockPad(clockTotalMs)}`)
+  }, [clockTotalMs])
+
+  useEffect(() => {
     const viewport = viewportRef.current
     if (!viewport) return
-    const update = () => setViewportWidth(viewport.clientWidth)
+    const update = () => {
+      setViewportWidth(viewport.clientWidth)
+      syncViewportWindow()
+    }
     update()
     const observer = new ResizeObserver(update)
     observer.observe(viewport)
     return () => observer.disconnect()
-  }, [])
+  }, [syncViewportWindow])
 
   useEffect(() => {
-    return subscribe(({ sourceMs }) => {
+    requestAnimationFrame(syncViewportWindow)
+  }, [zoom, durationMs, syncViewportWindow])
+
+  useEffect(() => {
+    return subscribe(({ sourceMs, outputMs }) => {
       const playhead = playheadRef.current
       const viewport = viewportRef.current
       const track = trackRef.current
@@ -164,7 +314,11 @@ export function IntelligentTimeline({
       const ratio = Math.min(1, Math.max(0, sourceMs / durationMs))
       playheadRatioRef.current = ratio
       playhead.style.left = `${ratio * 100}%`
-      setPlayheadLabel(formatClock(sourceMs))
+
+      const total = clockTotalMs > 0 ? clockTotalMs : durationMs
+      const current = keepMs > 0 ? outputMs : sourceMs
+      setClockLabel(`${formatClockPad(current)} / ${formatClockPad(total)}`)
+      setProgressRatio(total > 0 ? Math.min(1, current / total) : 0)
 
       if (
         !followRef.current ||
@@ -177,16 +331,17 @@ export function IntelligentTimeline({
       const x = ratio * track.offsetWidth
       const viewLeft = viewport.scrollLeft
       const viewWidth = viewport.clientWidth
-      const edge = viewWidth * 0.2
+      const edge = viewWidth * 0.15
       if (x < viewLeft + edge || x > viewLeft + viewWidth - edge) {
         programmaticScrollRef.current = true
-        viewport.scrollLeft = Math.max(0, x - viewWidth * 0.35)
+        viewport.scrollLeft = Math.max(0, x - viewWidth * 0.3)
+        syncViewportWindow()
         requestAnimationFrame(() => {
           programmaticScrollRef.current = false
         })
       }
     })
-  }, [durationMs, subscribe])
+  }, [clockTotalMs, durationMs, keepMs, subscribe, syncViewportWindow])
 
   const ratioFromPointer = useCallback((clientX: number) => {
     const track = trackRef.current
@@ -211,327 +366,313 @@ export function IntelligentTimeline({
         if (!current || !track) return
         programmaticScrollRef.current = true
         current.scrollLeft = sourceRatio * track.offsetWidth - pointerX
+        syncViewportWindow()
         requestAnimationFrame(() => {
           programmaticScrollRef.current = false
         })
       })
     },
-    [ratioFromPointer]
+    [ratioFromPointer, syncViewportWindow]
   )
 
   useEffect(() => {
     const viewport = viewportRef.current
     if (!viewport) return
     const onWheel = (event: WheelEvent) => {
+      if (event.shiftKey) return
       if (!event.ctrlKey && Math.abs(event.deltaX) > Math.abs(event.deltaY)) {
         return
       }
       event.preventDefault()
       applyZoom(
         event.clientX,
-        clampZoom(zoomRef.current * Math.exp(-event.deltaY * 0.002))
+        clampZoom(zoomRef.current * Math.exp(-event.deltaY * 0.0022))
       )
     }
     viewport.addEventListener("wheel", onWheel, { passive: false })
     return () => viewport.removeEventListener("wheel", onWheel)
   }, [applyZoom])
 
-  function zoomAroundCenter(nextZoom: number) {
+  function scrollToViewLeft(leftRatio: number) {
     const viewport = viewportRef.current
-    const center = viewport
-      ? viewport.getBoundingClientRect().left + viewport.clientWidth / 2
-      : 0
-    applyZoom(center, clampZoom(nextZoom))
+    const track = trackRef.current
+    if (!viewport || !track || track.offsetWidth <= 0) return
+    const widthRatio = Math.min(1, viewport.clientWidth / track.offsetWidth)
+    const clamped = Math.min(1 - widthRatio, Math.max(0, leftRatio))
+    programmaticScrollRef.current = true
+    userScrolledRef.current = true
+    viewport.scrollLeft = clamped * track.offsetWidth
+    setViewLeftRatio(clamped)
+    setViewWidthRatio(widthRatio)
+    requestAnimationFrame(() => {
+      programmaticScrollRef.current = false
+    })
   }
 
-  function selectDecision(decision: EditorDecision) {
-    setSelectedId(decision.id)
-    onPreviewDecision(decision)
+  function minimapRatioFromClientX(clientX: number) {
+    const minimap = minimapRef.current
+    if (!minimap) return 0
+    const rect = minimap.getBoundingClientRect()
+    if (rect.width <= 0) return 0
+    return Math.min(1, Math.max(0, (clientX - rect.left) / rect.width))
+  }
+
+  function onMinimapPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+    event.preventDefault()
+    const ratio = minimapRatioFromClientX(event.clientX)
+    const inWindow =
+      ratio >= viewLeftRatio && ratio <= viewLeftRatio + viewWidthRatio
+    if (inWindow) {
+      dragMinimapRef.current = {
+        pointerId: event.pointerId,
+        mode: "window",
+        grabOffsetRatio: ratio - viewLeftRatio,
+      }
+    } else {
+      const nextLeft = Math.min(
+        1 - viewWidthRatio,
+        Math.max(0, ratio - viewWidthRatio / 2)
+      )
+      scrollToViewLeft(nextLeft)
+      dragMinimapRef.current = {
+        pointerId: event.pointerId,
+        mode: "window",
+        grabOffsetRatio: viewWidthRatio / 2,
+      }
+    }
+    event.currentTarget.setPointerCapture(event.pointerId)
+  }
+
+  function onMinimapPointerMove(event: ReactPointerEvent<HTMLDivElement>) {
+    const drag = dragMinimapRef.current
+    if (!drag || drag.pointerId !== event.pointerId) return
+    const ratio = minimapRatioFromClientX(event.clientX)
+    scrollToViewLeft(ratio - drag.grabOffsetRatio)
+  }
+
+  function onMinimapPointerUp(event: ReactPointerEvent<HTMLDivElement>) {
+    const drag = dragMinimapRef.current
+    if (!drag || drag.pointerId !== event.pointerId) return
+    dragMinimapRef.current = null
+    try {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    } catch {
+      // ignore
+    }
   }
 
   return (
-    <div className="overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-sm">
-      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-zinc-100 px-5 py-4">
-        <div>
-          <p className="text-[11px] font-medium tracking-wide text-zinc-400 uppercase">
-            Smart Timeline
-          </p>
-          <h2 className="text-base font-semibold text-zinc-900">
-            Edit cleanup
-          </h2>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-4">
-          <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-600">
-            <LegendDot
-              className="bg-emerald-400"
-              label={`Silences (${silences.length})`}
-            />
-            <LegendDot
-              className="bg-orange-400"
-              label={`Fillers (${fillers.length})`}
-            />
-            <LegendDot
-              className="bg-sky-400"
-              label={`Repetitions (${repetitions.length})`}
-            />
-          </div>
-
-          <div className="flex items-center gap-1.5">
-            <Button
-              type="button"
-              variant="outline"
-              size="icon-sm"
-              aria-label="Zoom out"
-              disabled={zoom <= MIN_ZOOM}
-              onClick={() => zoomAroundCenter(zoom * 0.5)}
-            >
-              <ZoomOut className="size-3.5" />
-            </Button>
-            <div className="flex w-28 items-center gap-2">
-              <input
-                type="range"
-                min={MIN_ZOOM}
-                max={MAX_ZOOM}
-                step={0.5}
-                value={zoom}
-                aria-label="Zoom"
-                className="h-1 w-full cursor-pointer appearance-none rounded-full bg-zinc-200 accent-orange-500"
-                onChange={(event) =>
-                  zoomAroundCenter(Number(event.target.value))
-                }
-              />
-              <span className="w-10 text-right text-[11px] tabular-nums text-zinc-500">
-                {zoomPercent}%
-              </span>
-            </div>
-            <Button
-              type="button"
-              variant="outline"
-              size="icon-sm"
-              aria-label="Zoom in"
-              disabled={zoom >= MAX_ZOOM}
-              onClick={() => zoomAroundCenter(zoom * 2)}
-            >
-              <ZoomIn className="size-3.5" />
-            </Button>
-          </div>
-        </div>
-      </div>
-
-      <div className="flex gap-0 px-2 py-3 sm:px-4">
-        <div className="flex w-28 shrink-0 flex-col gap-2 pt-6 text-[11px] text-zinc-500 sm:w-36">
-          <RowLabel icon={<Layers className="size-3.5" />} label="Overview" />
-          <RowLabel
-            icon={<AudioLines className="size-3.5" />}
-            label="Detections"
-            tall
-          />
-          <RowLabel
-            icon={<Clapperboard className="size-3.5" />}
-            label="Output"
-          />
-        </div>
-
+    <div
+      className="w-full overflow-hidden rounded-xl"
+      style={{ background: BG, color: "#fff" }}
+    >
+      {/* Transport */}
+      <div className="flex items-center gap-3 px-4 pt-3.5 pb-2">
+        <button
+          type="button"
+          aria-label={playing ? "Pause" : "Play"}
+          onClick={onTogglePlayback}
+          className="flex size-10 shrink-0 items-center justify-center rounded-full"
+          style={{ background: ORANGE }}
+        >
+          {playing ? (
+            <Pause className="size-4 fill-white text-white" />
+          ) : (
+            <Play className="size-4 fill-white text-white pl-0.5" />
+          )}
+        </button>
+        <span className="shrink-0 text-[15px] tabular-nums tracking-tight text-white">
+          {clockLabel}
+        </span>
         <div
-          ref={viewportRef}
-          className="min-w-0 flex-1 overflow-x-auto overscroll-x-contain"
-          onScroll={() => {
-            const viewport = viewportRef.current
-            if (viewport) scrollLeftRef.current = viewport.scrollLeft
-            if (programmaticScrollRef.current) return
-            userScrolledRef.current = true
+          className="relative h-[3px] min-w-0 flex-1 cursor-pointer rounded-full"
+          style={{ background: "#2e2e2e" }}
+          onClick={(event) => {
+            const rect = event.currentTarget.getBoundingClientRect()
+            if (rect.width <= 0 || clockTotalMs <= 0) return
+            const ratio = Math.min(
+              1,
+              Math.max(0, (event.clientX - rect.left) / rect.width)
+            )
+            onSeekOutput(ratio * clockTotalMs)
           }}
         >
           <div
-            ref={trackRef}
-            className="relative cursor-pointer"
-            style={{ width: `${zoom * 100}%`, minWidth: "100%" }}
-            onClick={(event) => {
-              if (durationMs <= 0) return
-              onSeekSource(ratioFromPointer(event.clientX) * durationMs)
+            className="absolute inset-y-0 left-0 rounded-full"
+            style={{
+              width: `${progressRatio * 100}%`,
+              background: "#3a3a3a",
             }}
-          >
-            <div className="relative mb-2 h-5">
-              {ticks.map((ms) => (
-                <span
-                  key={ms}
-                  className={cn(
-                    "absolute top-0 text-[10px] leading-5 text-zinc-400 tabular-nums",
-                    ms > 0 && ms < durationMs && "-translate-x-1/2"
-                  )}
-                  style={{ left: `${(ms / durationMs) * 100}%` }}
-                >
-                  {formatClock(ms)}
-                </span>
-              ))}
-            </div>
-
-            <div className="relative mb-2 h-10 overflow-hidden rounded-lg bg-zinc-50 ring-1 ring-zinc-100">
-              {segments.map((segment) => (
-                <div
-                  key={
-                    segment.id ??
-                    `${segment.segmentIndex}-${segment.sourceStartMs}`
-                  }
-                  className="absolute inset-y-1.5 rounded-md bg-emerald-200/90"
-                  style={sourceSpan(
-                    segment.sourceStartMs,
-                    segment.sourceEndMs,
-                    durationMs
-                  )}
-                />
-              ))}
-              {removed.map((decision) => (
-                <div
-                  key={`overview-${decision.id}`}
-                  className={cn(
-                    "absolute inset-y-1.5 rounded-md",
-                    decision.type === "silence"
-                      ? "bg-emerald-100"
-                      : "bg-orange-200/90"
-                  )}
-                  style={sourceSpan(
-                    decision.sourceStartMs,
-                    decision.sourceEndMs,
-                    durationMs
-                  )}
-                />
-              ))}
-            </div>
-
-            <div className="relative mb-2 h-[4.5rem] overflow-hidden rounded-lg bg-zinc-50 ring-1 ring-zinc-100">
-              <div className="absolute inset-x-0 top-0 h-1/2">
-                {detectionUpper.map((decision) => (
-                  <DetectionChip
-                    key={decision.id}
-                    decision={decision}
-                    durationMs={durationMs}
-                    selected={selectedId === decision.id}
-                    onSelect={selectDecision}
-                  />
-                ))}
-              </div>
-              <div className="absolute inset-x-0 bottom-0 h-1/2 border-t border-zinc-100">
-                {detectionLower.map((decision) => (
-                  <DetectionChip
-                    key={decision.id}
-                    decision={decision}
-                    durationMs={durationMs}
-                    selected={selectedId === decision.id}
-                    onSelect={selectDecision}
-                  />
-                ))}
-              </div>
-            </div>
-
-            <div className="relative h-10 overflow-hidden rounded-lg bg-zinc-50 ring-1 ring-zinc-100">
-              {segments.map((segment) => (
-                <div
-                  key={
-                    segment.id ??
-                    `out-${segment.segmentIndex}-${segment.sourceStartMs}`
-                  }
-                  className="absolute inset-y-1.5 flex items-center justify-center overflow-hidden rounded-md bg-emerald-200/90 px-2"
-                  style={sourceSpan(
-                    segment.sourceStartMs,
-                    segment.sourceEndMs,
-                    durationMs
-                  )}
-                >
-                  {segment.segmentIndex === 0 ? (
-                    <span className="truncate text-[10px] font-medium text-emerald-900">
-                      Cleaned video
-                    </span>
-                  ) : null}
-                </div>
-              ))}
-            </div>
-
-            <div
-              ref={playheadRef}
-              className="pointer-events-none absolute top-0 bottom-0 z-20 -translate-x-1/2"
-              style={{ left: `${playheadRatioRef.current * 100}%` }}
-            >
-              <div className="absolute top-0 left-1/2 z-10 -translate-x-1/2 rounded-md bg-orange-500 px-1.5 py-0.5 text-[10px] font-medium text-white tabular-nums shadow-sm">
-                {playheadLabel}
-              </div>
-              <div className="absolute inset-y-0 left-1/2 w-0.5 -translate-x-1/2 bg-orange-500" />
-            </div>
-          </div>
+          />
         </div>
       </div>
 
-      <p className="border-t border-zinc-100 px-5 py-2.5 text-xs text-zinc-400">
-        Click a detection to preview it. Playback skips removed regions from
-        your current settings.
-      </p>
+      {/* Legend */}
+      <div className="flex flex-wrap items-center gap-6 px-4 pb-3 pt-1">
+        <Legend swatch={ORANGE} label="Garder" value={formatClockPad(keepMs)} />
+        <Legend
+          swatch="#5a5a5a"
+          label="Silences"
+          value={formatClockPad(silenceMs)}
+        />
+        <Legend
+          swatch={ORANGE_SOFT}
+          label="Hésitations"
+          value={formatFrSeconds(hesitationMs)}
+        />
+      </div>
+
+      {/* Waveform + orange silence blocks */}
+      <div
+        ref={viewportRef}
+        className="overflow-x-auto overscroll-x-contain"
+        style={{ background: WAVE_BG }}
+        onScroll={() => {
+          if (!programmaticScrollRef.current) userScrolledRef.current = true
+          syncViewportWindow()
+        }}
+      >
+        <div
+          ref={trackRef}
+          className="relative h-[168px] cursor-crosshair"
+          style={{ width: `${zoom * 100}%`, minWidth: "100%" }}
+          onClick={(event) => {
+            if (durationMs <= 0) return
+            onSeekSource(ratioFromPointer(event.clientX) * durationMs)
+          }}
+        >
+          {/* Ruler */}
+          <div className="relative z-[1] h-7 border-b border-white/5 px-1">
+            {ticks.map((ms) => (
+              <span
+                key={ms}
+                className={cn(
+                  "absolute top-1.5 text-[11px] tabular-nums",
+                  ms > 0 && ms < durationMs && "-translate-x-1/2"
+                )}
+                style={{ left: `${(ms / durationMs) * 100}%`, color: MUTED }}
+              >
+                {formatClockPad(ms)}
+              </span>
+            ))}
+          </div>
+
+          {/* Grey waveform */}
+          <div className="absolute inset-x-0 top-7 bottom-0">
+            <SynthWaveform
+              durationMs={durationMs}
+              segments={segments}
+              variant="cutflow"
+              className="absolute inset-0 size-full"
+            />
+          </div>
+
+          {/* Orange cut blocks = real KEEP gaps (not every ffmpeg hit) */}
+          {cuts.map((cut) => {
+            const cutMs = cut.sourceEndMs - cut.sourceStartMs
+            const active = selectedId === cut.id
+            return (
+              <button
+                key={cut.id}
+                type="button"
+                className="absolute z-[2] flex items-start justify-center overflow-visible rounded-sm outline-none"
+                style={{
+                  top: 32,
+                  height: 36,
+                  ...sourceSpan(cut.sourceStartMs, cut.sourceEndMs, durationMs),
+                  background: active ? ORANGE_SELECTED : ORANGE,
+                  minWidth: 4,
+                }}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  setSelectedId(cut.id)
+                  if (cut.preview) onPreviewDecision(cut.preview)
+                  else onSeekSource(cut.sourceStartMs)
+                }}
+              >
+                {cutMs >= 180 ? (
+                  <span className="mt-2 px-0.5 text-[11px] font-semibold leading-none whitespace-nowrap text-white tabular-nums">
+                    {formatCutBadge(cutMs)}
+                  </span>
+                ) : null}
+                {active ? (
+                  <span
+                    className="absolute top-full left-1/2 z-[4] mt-1.5 -translate-x-1/2 rounded px-2 py-1 text-[11px] whitespace-nowrap shadow-lg"
+                    style={{ background: "#1e1e1e", color: "#eee" }}
+                  >
+                    {cut.label}
+                  </span>
+                ) : null}
+              </button>
+            )
+          })}
+
+          {/* Orange playhead */}
+          <div
+            ref={playheadRef}
+            className="pointer-events-none absolute top-7 bottom-0 z-10 w-px -translate-x-1/2"
+            style={{
+              left: `${playheadRatioRef.current * 100}%`,
+              background: ORANGE,
+            }}
+          />
+        </div>
+      </div>
+
+      {/* Minimap — grey window, orange cut ticks */}
+      <div className="px-3 py-3">
+        <div
+          ref={minimapRef}
+          className="relative h-8 cursor-grab overflow-hidden rounded-md active:cursor-grabbing"
+          style={{ background: "#0c0c0c", border: `1px solid ${LINE}` }}
+          onPointerDown={onMinimapPointerDown}
+          onPointerMove={onMinimapPointerMove}
+          onPointerUp={onMinimapPointerUp}
+          onPointerCancel={onMinimapPointerUp}
+        >
+          {cuts.map((cut) => (
+            <div
+              key={`mm-${cut.id}`}
+              className="absolute top-1 bottom-1 rounded-[1px]"
+              style={{
+                ...sourceSpan(cut.sourceStartMs, cut.sourceEndMs, durationMs),
+                background: ORANGE,
+                minWidth: 2,
+              }}
+            />
+          ))}
+          <div
+            className="pointer-events-none absolute inset-y-0.5 rounded"
+            style={{
+              left: `${viewLeftRatio * 100}%`,
+              width: `${Math.max(viewWidthRatio * 100, 2)}%`,
+              background: "rgba(120,120,120,0.28)",
+              boxShadow: "inset 0 0 0 1px rgba(180,180,180,0.45)",
+            }}
+          />
+        </div>
+      </div>
     </div>
   )
 }
 
-function LegendDot({ className, label }: { className: string; label: string }) {
-  return (
-    <span className="inline-flex items-center gap-1.5">
-      <span className={cn("size-2 rounded-full", className)} />
-      {label}
-    </span>
-  )
-}
-
-function RowLabel({
-  icon,
+function Legend({
+  swatch,
   label,
-  tall = false,
+  value,
 }: {
-  icon: ReactNode
+  swatch: string
   label: string
-  tall?: boolean
+  value: string
 }) {
   return (
-    <div
-      className={cn(
-        "flex items-center gap-2",
-        tall ? "h-[4.5rem]" : "h-10"
-      )}
-    >
-      <span className="text-zinc-400">{icon}</span>
-      <span className="leading-tight">{label}</span>
+    <div className="flex items-center gap-2 text-[13px]">
+      <span
+        className="size-2.5 shrink-0 rounded-[2px]"
+        style={{ background: swatch }}
+      />
+      <span style={{ color: MUTED }}>{label}</span>
+      <span className="font-medium text-white tabular-nums">{value}</span>
     </div>
-  )
-}
-
-function DetectionChip({
-  decision,
-  durationMs,
-  selected,
-  onSelect,
-}: {
-  decision: EditorDecision
-  durationMs: number
-  selected: boolean
-  onSelect: (decision: EditorDecision) => void
-}) {
-  return (
-    <button
-      type="button"
-      title={decision.label ?? decision.type}
-      className={cn(
-        "absolute top-1 bottom-1 overflow-hidden rounded-md border px-1.5 text-left text-[10px] font-medium whitespace-nowrap outline-none",
-        decisionChipClass(decision),
-        selected && "ring-2 ring-orange-400 ring-offset-1"
-      )}
-      style={sourceSpan(
-        decision.sourceStartMs,
-        decision.sourceEndMs,
-        durationMs
-      )}
-      onClick={(event) => {
-        event.stopPropagation()
-        onSelect(decision)
-      }}
-    >
-      {decision.label ?? decision.type}
-    </button>
   )
 }

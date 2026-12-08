@@ -222,11 +222,20 @@ export function useTimelinePlayer(
         }
       }
       publish(video)
+      // Seek jumps can stall requestVideoFrameCallback — resume the skip loop.
+      if (!video.paused) startFrames()
+    }
+
+    const onTimeUpdate = () => {
+      if (video.paused || video.seeking) return
+      enforcePlayback(video)
+      publish(video)
     }
 
     video.addEventListener("play", onPlay)
     video.addEventListener("pause", onPause)
     video.addEventListener("seeked", onSeeked)
+    video.addEventListener("timeupdate", onTimeUpdate)
     if (!video.paused) startFrames()
     else publish(video)
 
@@ -237,6 +246,7 @@ export function useTimelinePlayer(
       video.removeEventListener("play", onPlay)
       video.removeEventListener("pause", onPause)
       video.removeEventListener("seeked", onSeeked)
+      video.removeEventListener("timeupdate", onTimeUpdate)
     }
   }, [enforcePlayback, mediaUrl, publish, restoreHeldTime, video])
 

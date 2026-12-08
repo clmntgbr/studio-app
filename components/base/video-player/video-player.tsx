@@ -30,6 +30,15 @@ export type VideoPlayerRef = {
   readonly videoElement: HTMLVideoElement | null
 }
 
+export type EditedPlaybackClock = {
+  /** Cleaned / output duration in milliseconds. */
+  durationMs: number
+  subscribe: (
+    listener: (time: { sourceMs: number; outputMs: number }) => void
+  ) => () => void
+  onSeekMs: (outputMs: number) => void
+}
+
 export type VideoPlayerProps = {
   src: string
   type?: string
@@ -41,6 +50,11 @@ export type VideoPlayerProps = {
   size?: VideoPlayerSize
   className?: string
   muted?: boolean
+  /**
+   * When set, scrubber + clock use cleaned (output) time instead of the
+   * underlying source media clock — required when playback skips cuts.
+   */
+  editedClock?: EditedPlaybackClock
 }
 
 function formatClock(seconds: number) {
@@ -64,11 +78,14 @@ export const VideoPlayer = forwardRef<VideoPlayerRef, VideoPlayerProps>(
       size = "md",
       className,
       muted: mutedProp = false,
+      editedClock,
     },
     ref
   ) {
     const videoRef = useRef<HTMLVideoElement>(null)
     const rootRef = useRef<HTMLDivElement>(null)
+    const editedClockRef = useRef(editedClock)
+    const currentTimeRef = useRef(0)
     const [paused, setPaused] = useState(true)
     const [muted, setMuted] = useState(mutedProp)
     const [volume, setVolume] = useState(1)
@@ -78,6 +95,14 @@ export const VideoPlayer = forwardRef<VideoPlayerRef, VideoPlayerProps>(
     const [showPoster, setShowPoster] = useState(!!thumbnailUrl)
     const [controlsVisible, setControlsVisible] = useState(true)
     const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+    useEffect(() => {
+      editedClockRef.current = editedClock
+    }, [editedClock])
+
+    useEffect(() => {
+      currentTimeRef.current = currentTime
+    }, [currentTime])
 
     useImperativeHandle(ref, () => ({
       play: async () => {
@@ -141,6 +166,21 @@ export const VideoPlayer = forwardRef<VideoPlayerRef, VideoPlayerProps>(
       bumpControls()
     }
 
+    useEffect(() => {
+      if (editedClock) {
+        const durationSec = Math.max(0, editedClock.durationMs / 1000)
+        setDuration(durationSec)
+        return editedClock.subscribe(({ outputMs }) => {
+          setCurrentTime(Math.max(0, outputMs / 1000))
+        })
+      }
+      const el = videoRef.current
+      if (el) {
+        setDuration(el.duration || 0)
+        setCurrentTime(el.currentTime || 0)
+      }
+    }, [editedClock])
+
     function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
       const el = videoRef.current
       if (!el) return
@@ -151,12 +191,25 @@ export const VideoPlayer = forwardRef<VideoPlayerRef, VideoPlayerProps>(
       } else if (key === "m") {
         event.preventDefault()
         toggleMute()
-      } else if (key === "arrowleft") {
+      } else if (key === "arrowleft" || key === "arrowright") {
         event.preventDefault()
-        el.currentTime = Math.max(0, el.currentTime - 10)
-      } else if (key === "arrowright") {
-        event.preventDefault()
-        el.currentTime = Math.min(el.duration || 0, el.currentTime + 10)
+        const delta = key === "arrowleft" ? -10 : 10
+        const clock = editedClockRef.current
+        if (clock) {
+          const nextMs = Math.max(
+            0,
+            Math.min(
+              clock.durationMs,
+              currentTimeRef.current * 1000 + delta * 1000
+            )
+          )
+          clock.onSeekMs(nextMs)
+          setCurrentTime(nextMs / 1000)
+        } else if (key === "arrowleft") {
+          el.currentTime = Math.max(0, el.currentTime - 10)
+        } else {
+          el.currentTime = Math.min(el.duration || 0, el.currentTime + 10)
+        }
       } else if (key === "arrowup") {
         event.preventDefault()
         el.volume = Math.min(1, el.volume + 0.1)
@@ -173,6 +226,7 @@ export const VideoPlayer = forwardRef<VideoPlayerRef, VideoPlayerProps>(
     const showTime = size === "md" || size === "lg"
     const showSpeed = size === "lg"
     const showVolumeSlider = size === "lg"
+    const useEditedClock = !!editedClock
 
     return (
       <div
@@ -209,13 +263,16 @@ export const VideoPlayer = forwardRef<VideoPlayerRef, VideoPlayerProps>(
             if (thumbnailUrl) setShowPoster(true)
             setControlsVisible(true)
           }}
-          onTimeUpdate={() =>
+          onTimeUpdate={() => {
+            if (editedClockRef.current) return
             setCurrentTime(videoRef.current?.currentTime ?? 0)
-          }
+          }}
           onLoadedMetadata={() => {
             const el = videoRef.current
             if (!el) return
-            setDuration(el.duration || 0)
+            if (!editedClockRef.current) {
+              setDuration(el.duration || 0)
+            }
             setVolume(el.volume)
           }}
           onVolumeChange={() => {
@@ -281,12 +338,18 @@ export const VideoPlayer = forwardRef<VideoPlayerRef, VideoPlayerProps>(
               value={Math.min(currentTime, duration || 0)}
               className="mb-2 h-1 w-full cursor-pointer appearance-none rounded-full bg-white/30 accent-white"
               onChange={(e) => {
+                const nextSec = Number(e.target.value)
+                setCurrentTime(nextSec)
+                const clock = editedClockRef.current
+                if (clock) {
+                  clock.onSeekMs(nextSec * 1000)
+                  return
+                }
                 const el = videoRef.current
                 if (!el) return
-                el.currentTime = Number(e.target.value)
-                setCurrentTime(el.currentTime)
+                el.currentTime = nextSec
               }}
-              aria-label="Seek"
+              aria-label={useEditedClock ? "Seek cleaned timeline" : "Seek"}
             />
           ) : null}
 

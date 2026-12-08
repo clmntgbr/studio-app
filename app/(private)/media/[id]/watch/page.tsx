@@ -5,7 +5,6 @@ import {
   type VideoPlayerRef,
 } from "@/components/base/video-player/video-player"
 import { IntelligentTimeline } from "@/components/editor/intelligent-timeline"
-import { PlayerTime } from "@/components/editor/player-time"
 import { MediaSettingsDrawer } from "@/components/media/media-settings-drawer"
 import {
   SubtitleOverlay,
@@ -51,7 +50,6 @@ import {
 import { useMediaTimeline } from "@/lib/timeline/hooks"
 import { useMediaTranscript } from "@/lib/transcript/hooks"
 import { cuesFromTranscriptAndTimeline } from "@/lib/watch/subtitle-cues"
-import { Pause, Play, SkipBack, SkipForward } from "lucide-react"
 import { useParams } from "next/navigation"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
@@ -248,7 +246,6 @@ export default function MediaWatchPage() {
   const timelineVersion = timeline
     ? `${timeline.id ?? "watch"}:${timeline.version ?? 0}:${timeline.fingerprint}`
     : null
-  const outputMsRef = useRef(0)
 
   const clipsEnabled =
     media?.status === "ready" ||
@@ -302,12 +299,6 @@ export default function MediaWatchPage() {
   )
 
   useEffect(() => {
-    return timelinePlayer.subscribe(({ outputMs }) => {
-      outputMsRef.current = outputMs
-    })
-  }, [timelinePlayer.subscribe])
-
-  useEffect(() => {
     if (!src) {
       setMainVideo(null)
       setVideoReady(false)
@@ -326,13 +317,25 @@ export default function MediaWatchPage() {
     }
   }, [src])
 
-  function skipOutput(deltaMs: number) {
-    const next = Math.max(
-      0,
-      Math.min(outputDurationMs, outputMsRef.current + deltaMs)
-    )
-    timelinePlayer.seekOutput(next)
-  }
+  const editedClock = useMemo(
+    () =>
+      segments.length > 0 && outputDurationMs > 0
+        ? {
+            durationMs: outputDurationMs,
+            subscribe: timelinePlayer.subscribe,
+            onSeekMs: (outputMs: number) =>
+              timelinePlayer.seekOutput(
+                Math.max(0, Math.min(outputDurationMs, outputMs))
+              ),
+          }
+        : undefined,
+    [
+      segments.length,
+      outputDurationMs,
+      timelinePlayer.subscribe,
+      timelinePlayer.seekOutput,
+    ]
+  )
 
   useEffect(() => {
     if (!mainVideo) return
@@ -452,8 +455,8 @@ export default function MediaWatchPage() {
         inert={settingsOpen ? true : undefined}
         aria-hidden={settingsOpen || undefined}
       >
-        <main className="mx-auto flex max-w-6xl flex-col gap-4 p-6">
-          <div className="flex justify-end">
+        <main className="flex w-full flex-col gap-4 py-6">
+          <div className="mx-auto flex w-full max-w-6xl justify-end px-6">
             <Button
               type="button"
               variant="outline"
@@ -467,7 +470,7 @@ export default function MediaWatchPage() {
             Column ratio 256fr:81fr keeps 16:9 stage and 9:16 phone at the same
             height without measuring (avoids the resize feedback loop).
           */}
-          <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,256fr)_minmax(0,81fr)]">
+          <div className="mx-auto grid w-full max-w-6xl grid-cols-1 items-start gap-4 px-6 lg:grid-cols-[minmax(0,256fr)_minmax(0,81fr)]">
             <div className="relative aspect-video min-w-0 overflow-hidden rounded-xl bg-black">
               {src && showBlurFill ? (
                 <BlurFillLayer src={src} mainVideo={mainVideo} />
@@ -478,6 +481,7 @@ export default function MediaWatchPage() {
                   src={src}
                   size="md"
                   className="absolute inset-0 size-full rounded-none"
+                  editedClock={editedClock}
                 />
               ) : (
                 <div className="absolute inset-0 flex items-center justify-center px-4 text-center text-sm text-white/55">
@@ -526,52 +530,18 @@ export default function MediaWatchPage() {
             </div>
           </div>
 
-          <div className="flex flex-col gap-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="icon"
-                aria-label={playing ? "Pause" : "Play"}
-                disabled={!src || segments.length === 0}
-                onClick={timelinePlayer.togglePlayback}
-              >
-                {playing ? <Pause /> : <Play />}
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="icon"
-                aria-label="Back 5 seconds"
-                disabled={!src || segments.length === 0}
-                onClick={() => skipOutput(-5_000)}
-              >
-                <SkipBack />
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="icon"
-                aria-label="Forward 5 seconds"
-                disabled={!src || segments.length === 0}
-                onClick={() => skipOutput(5_000)}
-              >
-                <SkipForward />
-              </Button>
-              <PlayerTime
-                subscribe={timelinePlayer.subscribe}
-                durationMs={outputDurationMs}
-              />
-            </div>
-
+          <div className="w-full px-2 sm:px-4">
             {sourceDurationMs > 0 && timeline && segments.length > 0 ? (
               <IntelligentTimeline
                 durationMs={sourceDurationMs}
+                outputDurationMs={outputDurationMs}
                 segments={segments}
                 decisions={editorDecisions}
                 playing={playing}
                 subscribe={timelinePlayer.subscribe}
                 onSeekSource={(ms) => timelinePlayer.seekAndPlay(ms)}
+                onSeekOutput={(ms) => timelinePlayer.seekOutput(ms)}
+                onTogglePlayback={timelinePlayer.togglePlayback}
                 onPreviewDecision={(decision) =>
                   timelinePlayer.previewSourceRange(
                     decision.sourceStartMs,
@@ -580,7 +550,7 @@ export default function MediaWatchPage() {
                 }
               />
             ) : (
-              <div className="rounded-2xl border border-zinc-200 bg-white px-5 py-8 text-center text-sm text-zinc-500 shadow-sm">
+              <div className="rounded-xl border border-[#2a2a2a] bg-[#121212] px-5 py-8 text-center text-sm text-[#8a8a8a]">
                 {timelineQuery.isPending
                   ? "Loading timeline…"
                   : "Timeline not ready — save silence settings to rebuild the edit."}

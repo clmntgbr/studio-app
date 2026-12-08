@@ -4,17 +4,20 @@ import type { EditorDecision } from "@/lib/editor/types"
 import type { TimelineSegment } from "@/lib/timeline/types"
 import { useEffect, useRef } from "react"
 
-/** Procedural waveform from KEEP / cut density (no audio peaks API yet). */
+/** Procedural waveform (no audio peaks API yet). */
 export function SynthWaveform({
   durationMs,
   segments,
-  decisions,
+  decisions = [],
   className,
+  /** Cutflow: muted grey bars on dark. */
+  variant = "default",
 }: {
   durationMs: number
   segments: TimelineSegment[]
-  decisions: EditorDecision[]
+  decisions?: EditorDecision[]
   className?: string
+  variant?: "default" | "cutflow"
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
 
@@ -32,14 +35,14 @@ export function SynthWaveform({
       canvas.height = Math.max(1, Math.floor(height * dpr))
       canvas.style.width = `${width}px`
       canvas.style.height = `${height}px`
-      draw(canvas, durationMs, segments, decisions, dpr)
+      draw(canvas, durationMs, segments, decisions, dpr, variant)
     }
 
     resize()
     const observer = new ResizeObserver(resize)
     if (canvas.parentElement) observer.observe(canvas.parentElement)
     return () => observer.disconnect()
-  }, [durationMs, segments, decisions])
+  }, [durationMs, segments, decisions, variant])
 
   return <canvas ref={canvasRef} className={className} aria-hidden />
 }
@@ -66,7 +69,8 @@ function draw(
   durationMs: number,
   segments: TimelineSegment[],
   decisions: EditorDecision[],
-  dpr: number
+  dpr: number,
+  variant: "default" | "cutflow"
 ) {
   const ctx = canvas.getContext("2d")
   if (!ctx) return
@@ -74,35 +78,42 @@ function draw(
   const h = canvas.height
   ctx.clearRect(0, 0, w, h)
 
+  if (variant === "cutflow") {
+    ctx.fillStyle = "#161616"
+    ctx.fillRect(0, 0, w, h)
+  }
+
   const mid = h / 2
-  const bars = Math.min(420, Math.floor(w / (2 * dpr)))
+  const bars = Math.min(800, Math.floor(w / (1.4 * dpr)))
   const step = durationMs / bars
 
   for (let i = 0; i < bars; i++) {
     const t = i * step
-    const kept = isKept(segments, t)
-    const cut = cutWeight(decisions, t)
+    const keep = isKept(segments, t)
+    const weight = cutWeight(decisions, t)
     const seed = Math.sin(i * 12.9898) * 43758.5453
     const noise = seed - Math.floor(seed)
-    const base = kept ? 0.35 + noise * 0.55 : 0.08 + noise * 0.12
-    const amp = mid * base * (1 - cut * 0.35)
+    const base =
+      variant === "cutflow"
+        ? keep
+          ? 0.28 + noise * 0.55
+          : 0.06 + noise * 0.1
+        : keep
+          ? 0.35 + noise * 0.55
+          : 0.08 + noise * 0.12
+    const amp = mid * base * (variant === "cutflow" ? 1 : 1 - weight * 0.35)
     const x = (i / bars) * w
-    const barW = Math.max(dpr, (w / bars) * 0.7)
+    const barW = Math.max(dpr, (w / bars) * 0.78)
 
-    const grad = ctx.createLinearGradient(0, mid - amp, 0, mid + amp)
-    if (cut > 0.7) {
-      grad.addColorStop(0, "#ff4d9a")
-      grad.addColorStop(1, "#ff4d9a66")
-    } else if (kept) {
-      grad.addColorStop(0, "#b8ff3c")
-      grad.addColorStop(0.5, "#5ce1ff")
-      grad.addColorStop(1, "#ff4d9a88")
+    if (variant === "cutflow") {
+      ctx.fillStyle = keep ? "#3a3a3a" : "#222222"
+      ctx.fillRect(x, mid - amp, barW, amp * 2)
+    } else if (weight > 0.7) {
+      ctx.fillStyle = "#ff4d9a66"
+      ctx.fillRect(x, mid - amp, barW, amp * 2)
     } else {
-      grad.addColorStop(0, "#3a4154")
-      grad.addColorStop(1, "#232733")
+      ctx.fillStyle = keep ? "#16a34a" : "#94a3b855"
+      ctx.fillRect(x, mid - amp, barW, amp * 2)
     }
-
-    ctx.fillStyle = grad
-    ctx.fillRect(x, mid - amp, barW, amp * 2)
   }
 }

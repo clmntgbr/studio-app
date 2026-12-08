@@ -26,6 +26,38 @@ function asAction(action: string | undefined): EditAction | null {
   return null
 }
 
+function labelFromPayload(payload: unknown): string | null {
+  if (!payload || typeof payload !== "object") return null
+  const record = payload as Record<string, unknown>
+  for (const key of ["text", "token", "word", "phrase", "label"]) {
+    const value = record[key]
+    if (typeof value === "string" && value.trim()) return value.trim()
+  }
+  return null
+}
+
+function decisionLabel(
+  type: EditDecisionType,
+  reason: string | null | undefined,
+  payload: unknown
+): string {
+  const fromPayload = labelFromPayload(payload)
+  if (fromPayload) return fromPayload
+  if (reason && reason.trim() && reason !== type) return reason.trim()
+  switch (type) {
+    case "silence":
+      return "Silence"
+    case "filler":
+      return "Filler"
+    case "repetition":
+      return "Repetition"
+    case "false_start":
+      return "False start"
+    default:
+      return type
+  }
+}
+
 /** Join detections with timeline decisions for lane rendering. */
 export function buildEditorDecisions(
   detections: Detection[],
@@ -43,7 +75,7 @@ export function buildEditorDecisions(
       {
         id: detection.id,
         type,
-        label: decision?.reason ?? detection.kind,
+        label: decisionLabel(type, decision?.reason, detection.payload),
         sourceStartMs: detection.sourceStartMs,
         sourceEndMs: detection.sourceEndMs,
         automaticAction: effective,

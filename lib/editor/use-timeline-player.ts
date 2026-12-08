@@ -202,6 +202,25 @@ export function useTimelinePlayer(
     }
     const onSeeked = () => {
       reloadingSrcRef.current = false
+      // Keep scrubbing on the cleaned edit: snap out of removed regions
+      // unless we are explicitly previewing a cut.
+      if (previewUntilRef.current == null) {
+        const current = segmentsRef.current
+        if (current.length > 0) {
+          const sourceMs = video.currentTime * 1000
+          if (findSegmentIndexBySource(current, sourceMs) < 0) {
+            const next = firstSegmentAtOrAfter(current, sourceMs)
+            if (next) {
+              jumpTo(video, next.sourceStartMs)
+              return
+            }
+            const last = current[current.length - 1]
+            jumpTo(video, last.sourceEndMs)
+            video.pause()
+            return
+          }
+        }
+      }
       publish(video)
     }
 

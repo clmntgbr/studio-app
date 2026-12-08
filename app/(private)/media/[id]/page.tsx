@@ -144,8 +144,8 @@ export default function MediaPage() {
         media.status !== "rendering" &&
         media.status !== "failed" ? (
           <p className="text-sm text-amber-700 dark:text-amber-400">
-            Processing — editor unlocks when status is ready (all steps except
-            render).
+            Processing — editor unlocks when status is ready. Render starts
+            only when you click Render in the editor.
           </p>
         ) : null}
         <p className="flex flex-wrap gap-x-4 gap-y-1">

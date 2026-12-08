@@ -4,15 +4,22 @@ import {
   VideoPlayer,
   type VideoPlayerRef,
 } from "@/components/base/video-player/video-player"
+import { IntelligentTimeline } from "@/components/editor/intelligent-timeline"
+import { PlayerTime } from "@/components/editor/player-time"
 import { MediaSettingsDrawer } from "@/components/media/media-settings-drawer"
 import {
   SubtitleOverlay,
   type SubtitleLook,
 } from "@/components/media/subtitle-overlay"
 import { Button } from "@/components/ui/button"
+import { buildEditorDecisions } from "@/lib/editor/decisions"
+import { EMPTY_SEGMENTS } from "@/lib/editor/timeline-mapper"
+import { useTimelineEvents } from "@/lib/editor/use-timeline-events"
+import { useTimelinePlayer } from "@/lib/editor/use-timeline-player"
 import {
   useMedia,
   useMediaConfiguration,
+  useMediaDetections,
   useMediaPlayback,
   useMediaSteps,
   useMediaClips,
@@ -44,8 +51,9 @@ import {
 import { useMediaTimeline } from "@/lib/timeline/hooks"
 import { useMediaTranscript } from "@/lib/transcript/hooks"
 import { cuesFromTranscriptAndTimeline } from "@/lib/watch/subtitle-cues"
+import { Pause, Play, SkipBack, SkipForward } from "lucide-react"
 import { useParams } from "next/navigation"
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 function BlurFillLayer({
   src,
@@ -165,11 +173,17 @@ export default function MediaWatchPage() {
   )
   const activeStyle = styleQuery.data ?? null
 
-  const timelineQuery = useMediaTimeline(burnSubtitles ? mediaId : null)
+  const timelineQuery = useMediaTimeline(mediaId)
+  const detectionsQuery = useMediaDetections(mediaId, {
+    mediaStatus: media?.status,
+    steps,
+  })
   const transcriptQuery = useMediaTranscript(
     burnSubtitles ? mediaId : null,
     burnSubtitles
   )
+
+  useTimelineEvents(mediaId, useCallback(() => {}, []))
 
   const draftLook = useMemo(() => {
     const base = draftFromSubtitleStyle(activeStyle)
@@ -204,6 +218,37 @@ export default function MediaWatchPage() {
   const skipPreviewRevertRef = useRef(false)
   const [mainVideo, setMainVideo] = useState<HTMLVideoElement | null>(null)
   const [videoReady, setVideoReady] = useState(false)
+  const [playing, setPlaying] = useState(false)
+
+  const timeline = timelineQuery.data
+  const segments = timeline?.segments ?? EMPTY_SEGMENTS
+  const editorDecisions = useMemo(
+    () =>
+      buildEditorDecisions(
+        detectionsQuery.data ?? [],
+        timeline?.decisions ?? []
+      ),
+    [detectionsQuery.data, timeline?.decisions]
+  )
+  const sourceDurationMs = useMemo(() => {
+    if (media?.durationMs && media.durationMs > 0) return media.durationMs
+    let maxMs = 0
+    for (const segment of segments) {
+      if (segment.sourceEndMs > maxMs) maxMs = segment.sourceEndMs
+    }
+    for (const decision of editorDecisions) {
+      if (decision.sourceEndMs > maxMs) maxMs = decision.sourceEndMs
+    }
+    return maxMs
+  }, [media?.durationMs, segments, editorDecisions])
+  const outputDurationMs =
+    segments.length > 0
+      ? segments[segments.length - 1].outputEndMs
+      : (timeline?.durationMs ?? 0)
+  const timelineVersion = timeline
+    ? `${timeline.id ?? "watch"}:${timeline.version ?? 0}:${timeline.fingerprint}`
+    : null
+  const outputMsRef = useRef(0)
 
   const clipsEnabled =
     media?.status === "ready" ||
@@ -249,10 +294,24 @@ export default function MediaWatchPage() {
   const playbackPending = playback.isPending && !src
   const playbackError = playback.isError && !src
 
+  const timelinePlayer = useTimelinePlayer(
+    mainVideo,
+    segments,
+    src,
+    timelineVersion
+  )
+
+  useEffect(() => {
+    return timelinePlayer.subscribe(({ outputMs }) => {
+      outputMsRef.current = outputMs
+    })
+  }, [timelinePlayer.subscribe])
+
   useEffect(() => {
     if (!src) {
       setMainVideo(null)
       setVideoReady(false)
+      setPlaying(false)
       return
     }
     let cancelled = false
@@ -267,6 +326,14 @@ export default function MediaWatchPage() {
     }
   }, [src])
 
+  function skipOutput(deltaMs: number) {
+    const next = Math.max(
+      0,
+      Math.min(outputDurationMs, outputMsRef.current + deltaMs)
+    )
+    timelinePlayer.seekOutput(next)
+  }
+
   useEffect(() => {
     if (!mainVideo) return
     const markReady = () => setVideoReady(true)
@@ -279,6 +346,22 @@ export default function MediaWatchPage() {
     return () => {
       mainVideo.removeEventListener("loadedmetadata", markReady)
       mainVideo.removeEventListener("loadeddata", markReady)
+    }
+  }, [mainVideo])
+
+  useEffect(() => {
+    if (!mainVideo) {
+      setPlaying(false)
+      return
+    }
+    const onPlay = () => setPlaying(true)
+    const onPause = () => setPlaying(false)
+    setPlaying(!mainVideo.paused)
+    mainVideo.addEventListener("play", onPlay)
+    mainVideo.addEventListener("pause", onPause)
+    return () => {
+      mainVideo.removeEventListener("play", onPlay)
+      mainVideo.removeEventListener("pause", onPause)
     }
   }, [mainVideo])
 
@@ -441,6 +524,68 @@ export default function MediaWatchPage() {
                 />
               ) : null}
             </div>
+          </div>
+
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="icon"
+                aria-label={playing ? "Pause" : "Play"}
+                disabled={!src || segments.length === 0}
+                onClick={timelinePlayer.togglePlayback}
+              >
+                {playing ? <Pause /> : <Play />}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="icon"
+                aria-label="Back 5 seconds"
+                disabled={!src || segments.length === 0}
+                onClick={() => skipOutput(-5_000)}
+              >
+                <SkipBack />
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="icon"
+                aria-label="Forward 5 seconds"
+                disabled={!src || segments.length === 0}
+                onClick={() => skipOutput(5_000)}
+              >
+                <SkipForward />
+              </Button>
+              <PlayerTime
+                subscribe={timelinePlayer.subscribe}
+                durationMs={outputDurationMs}
+              />
+            </div>
+
+            {sourceDurationMs > 0 && timeline && segments.length > 0 ? (
+              <IntelligentTimeline
+                durationMs={sourceDurationMs}
+                segments={segments}
+                decisions={editorDecisions}
+                playing={playing}
+                subscribe={timelinePlayer.subscribe}
+                onSeekSource={(ms) => timelinePlayer.seekAndPlay(ms)}
+                onPreviewDecision={(decision) =>
+                  timelinePlayer.previewSourceRange(
+                    decision.sourceStartMs,
+                    decision.sourceEndMs
+                  )
+                }
+              />
+            ) : (
+              <div className="rounded-2xl border border-zinc-200 bg-white px-5 py-8 text-center text-sm text-zinc-500 shadow-sm">
+                {timelineQuery.isPending
+                  ? "Loading timeline…"
+                  : "Timeline not ready — save silence settings to rebuild the edit."}
+              </div>
+            )}
           </div>
         </main>
 

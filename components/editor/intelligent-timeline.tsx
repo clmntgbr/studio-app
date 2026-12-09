@@ -209,7 +209,7 @@ function effectiveCutsFromSegments(
 
   const removes = decisions.filter((d) => d.effectiveAction === "remove")
 
-  return gaps.map((gap, index) => {
+  return gaps.map((gap) => {
     const overlapping = removes.filter(
       (d) => d.sourceEndMs > gap.start && d.sourceStartMs < gap.end
     )
@@ -233,7 +233,8 @@ function effectiveCutsFromSegments(
         ? (best?.type ?? "filler")
         : "silence"
     return {
-      id: best?.id ?? `gap-${index}-${gap.start}`,
+      // One detection can overlap several gaps: key by the gap, not the detection.
+      id: `gap-${gap.start}-${gap.end}`,
       type,
       label: cutKindLabel(type),
       sourceStartMs: gap.start,

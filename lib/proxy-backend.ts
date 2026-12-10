@@ -29,12 +29,15 @@ export async function proxyBackend(
       return proxyBackendError(response)
     }
 
-    if (response.status === 204) {
-      return new NextResponse(null, { status: 204 })
+    // Non-JSON success bodies are valid: 204, or Fiber's `SendStatus(202)` on
+    // reanalyze, which sends the plain-text status ("Accepted").
+    const contentType = response.headers.get("content-type") ?? ""
+    const text = await response.text()
+    if (!text || !contentType.includes("application/json")) {
+      return new NextResponse(null, { status: response.status })
     }
 
-    const data = await response.json()
-    return NextResponse.json(data, { status: response.status })
+    return NextResponse.json(JSON.parse(text), { status: response.status })
   } catch {
     return NextResponse.json(
       { message: "Internal server error" },

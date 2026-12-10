@@ -707,6 +707,7 @@ export function TimelineEditor({ mediaId }: { mediaId: string }) {
       })
       await queryClient.invalidateQueries({
         queryKey: queryKeys.media.detail(mediaId),
+        exact: true,
       })
       setViewMode("saved")
       setPreview(null)

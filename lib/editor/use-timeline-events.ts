@@ -1,6 +1,7 @@
 "use client"
 
 import { queryKeys } from "@/lib/query/keys"
+import { queueInvalidation } from "@/lib/query/invalidate"
 import { subscribeRealtime } from "@/lib/realtime/subscribe"
 import { useQueryClient } from "@tanstack/react-query"
 import { useEffect, useRef } from "react"
@@ -25,28 +26,20 @@ export function useTimelineEvents(
       if (event.mediaId && event.mediaId !== mediaId) return
 
       onUpdatedRef.current()
-      void queryClient.invalidateQueries({
-        queryKey: queryKeys.timeline.byMedia(mediaId),
-      })
-      void queryClient.invalidateQueries({
-        queryKey: queryKeys.media.detections(mediaId),
-      })
-      void queryClient.invalidateQueries({
-        queryKey: queryKeys.media.configuration(mediaId),
-      })
-      void queryClient.invalidateQueries({
-        queryKey: queryKeys.media.steps(mediaId),
-      })
-      void queryClient.invalidateQueries({
-        queryKey: queryKeys.media.detail(mediaId),
-      })
+      // Detections arrive via detections.updated (useMediaEvents); the
+      // rebuild never changes configuration. Timeline alone, deferred so a
+      // multi-step rebuild refetches it once.
+      queueInvalidation(
+        queryClient,
+        mediaId,
+        [queryKeys.timeline.byMedia(mediaId)],
+        { heavy: true, timelineEvent: true }
+      )
     })
   }, [mediaId, queryClient])
 }
 
-function parseTimelineUpdated(
-  data: unknown
-): { mediaId: string } | null {
+function parseTimelineUpdated(data: unknown): { mediaId: string } | null {
   if (!data || typeof data !== "object") return null
   const event = data as Record<string, unknown>
   const type =

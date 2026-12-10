@@ -1020,11 +1020,23 @@ export function IntelligentTimeline({
             className="pointer-events-none absolute inset-y-0 w-px bg-white"
             style={{ left: 0 }}
           />
+          {/* Dim what's outside the visible window so the window stands out */}
           <div
-            className="pointer-events-none absolute inset-y-0 rounded-[3px] border-[1.5px] border-white bg-white/10"
+            className="pointer-events-none absolute inset-y-0 left-0 bg-black/30"
+            style={{ width: `${viewLeftRatio * 100}%` }}
+          />
+          <div
+            className="pointer-events-none absolute inset-y-0 right-0 bg-black/30"
+            style={{
+              width: `${Math.max(0, 1 - viewLeftRatio - viewWidthRatio) * 100}%`,
+            }}
+          />
+          <div
+            className="pointer-events-none absolute inset-y-0 rounded-[3px] border-2 border-white bg-white/35 shadow-[0_0_0_1px_rgba(0,0,0,0.35),0_1px_4px_rgba(0,0,0,0.3)]"
             style={{
               left: `${viewLeftRatio * 100}%`,
               width: `${Math.max(viewWidthRatio * 100, 2)}%`,
+              minWidth: 12,
             }}
           />
         </div>

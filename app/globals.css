@@ -192,8 +192,9 @@
     --ring: var(--tl-orange);
 }
 
-/* Drawer range inputs: Chrome picks a dark track for a light accent, so draw our own. */
-.tl-theme input[type="range"] {
+/* Drawer range inputs: Chrome picks a dark track for a light accent, so draw our own.
+   Video players keep their own scrubber/volume look. */
+.tl-theme input[type="range"]:not([data-video-player] *) {
     appearance: none;
     height: 16px;
     padding: 0;
@@ -202,15 +203,15 @@
     background: transparent;
     cursor: pointer;
 }
-.tl-theme input[type="range"]:disabled {
+.tl-theme input[type="range"]:not([data-video-player] *):disabled {
     cursor: default;
 }
-.tl-theme input[type="range"]::-webkit-slider-runnable-track {
+.tl-theme input[type="range"]:not([data-video-player] *)::-webkit-slider-runnable-track {
     height: 4px;
     border-radius: 9999px;
     background: var(--tl-surface-border);
 }
-.tl-theme input[type="range"]::-webkit-slider-thumb {
+.tl-theme input[type="range"]:not([data-video-player] *)::-webkit-slider-thumb {
     appearance: none;
     width: 14px;
     height: 14px;
@@ -220,17 +221,17 @@
     background: var(--tl-orange);
     box-shadow: 0 0 0 1px var(--tl-surface-border);
 }
-.tl-theme input[type="range"]::-moz-range-track {
+.tl-theme input[type="range"]:not([data-video-player] *)::-moz-range-track {
     height: 4px;
     border-radius: 9999px;
     background: var(--tl-surface-border);
 }
-.tl-theme input[type="range"]::-moz-range-progress {
+.tl-theme input[type="range"]:not([data-video-player] *)::-moz-range-progress {
     height: 4px;
     border-radius: 9999px;
     background: var(--tl-orange);
 }
-.tl-theme input[type="range"]::-moz-range-thumb {
+.tl-theme input[type="range"]:not([data-video-player] *)::-moz-range-thumb {
     width: 10px;
     height: 10px;
     border-radius: 9999px;

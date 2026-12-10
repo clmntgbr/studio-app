@@ -1,5 +1,10 @@
 "use client"
 
+import {
+  VideoPlayer,
+  type EditedPlaybackClock,
+  type VideoPlayerRef,
+} from "@/components/base/video-player/video-player"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -30,7 +35,7 @@ import {
   type SubtitleStyleDraft,
 } from "@/lib/subtitle-styles/types"
 import { formatDurationSeconds } from "@/lib/utils"
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 
 function formatRange(startMs: number, endMs: number) {
   return `${formatDurationSeconds(startMs)} – ${formatDurationSeconds(endMs)}`
@@ -194,6 +199,8 @@ export function MediaSettingsDrawer({
   onToggleClip,
   onOutputPresetPreview,
   onSubtitleStylePreview,
+  clipVideoSrc = null,
+  onClipPreviewStart,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -214,8 +221,29 @@ export function MediaSettingsDrawer({
   onOutputPresetPreview?: (presetId: string) => void
   /** Live-update Watch captions look while editing. */
   onSubtitleStylePreview?: (draft: SubtitleStyleDraft) => void
+  /** Source video URL; each clip previews its own [start, end] range. */
+  clipVideoSrc?: string | null
+  /** A clip preview started playing (e.g. pause the main player). */
+  onClipPreviewStart?: () => void
 }) {
   const [draft, setDraft] = useState<Draft | null>(null)
+  // One clip preview streams at a time: a preview that loses focus is
+  // remounted (fresh, preload="none") so it releases its connection — the
+  // dev server caps the browser at 6 concurrent streams per host.
+  const [activeClipId, setActiveClipId] = useState<string | null>(null)
+  const [clipResets, setClipResets] = useState<Record<string, number>>({})
+
+  function onClipStart(clipId: string) {
+    if (activeClipId && activeClipId !== clipId) {
+      const previous = activeClipId
+      setClipResets((prev) => ({
+        ...prev,
+        [previous]: (prev[previous] ?? 0) + 1,
+      }))
+    }
+    setActiveClipId(clipId)
+    onClipPreviewStart?.()
+  }
 
   // Seed draft when the sheet opens; do not clobber edits on config/style refetch.
   useEffect(() => {
@@ -437,7 +465,10 @@ export function MediaSettingsDrawer({
                   ) : (
                     <ul className="divide-y rounded-md border">
                       {clips.map((c) => (
-                        <li key={c.id} className="px-4 py-3 text-sm">
+                        <li
+                          key={c.id}
+                          className="flex flex-col gap-3 px-4 py-3 text-sm"
+                        >
                           <label className="flex cursor-pointer items-start justify-between gap-4">
                             <span className="flex min-w-0 items-start gap-3">
                               <input
@@ -467,6 +498,15 @@ export function MediaSettingsDrawer({
                                 : ""}
                             </span>
                           </label>
+                          {open && clipVideoSrc ? (
+                            <ClipPreview
+                              key={`${c.id}:${clipResets[c.id] ?? 0}`}
+                              src={clipVideoSrc}
+                              startMs={c.sourceStartMs}
+                              endMs={c.sourceEndMs}
+                              onStart={() => onClipStart(c.id)}
+                            />
+                          ) : null}
                         </li>
                       ))}
                     </ul>
@@ -826,6 +866,104 @@ export function MediaSettingsDrawer({
       </div>
     </aside>
     </>
+  )
+}
+
+/**
+ * Preview of one clip with the base VideoPlayer (same overlay controls).
+ * An edited clock bounds its scrubber + time to the clip's [start, end]
+ * range, and playback is pulled back to the start whenever it leaves it.
+ */
+function ClipPreview({
+  src,
+  startMs,
+  endMs,
+  onStart,
+}: {
+  src: string
+  startMs: number
+  endMs: number
+  onStart?: () => void
+}) {
+  const playerRef = useRef<VideoPlayerRef>(null)
+  const onStartRef = useRef(onStart)
+  useEffect(() => {
+    onStartRef.current = onStart
+  }, [onStart])
+  const start = startMs / 1000
+  const end = endMs / 1000
+  const lengthMs = Math.max(1, endMs - startMs)
+
+  const clipClock = useMemo<EditedPlaybackClock>(
+    () => ({
+      durationMs: lengthMs,
+      subscribe: (listener) => {
+        const video = playerRef.current?.videoElement
+        if (!video) return () => {}
+        const emit = () => {
+          const sourceMs = video.currentTime * 1000
+          listener({
+            sourceMs,
+            outputMs: Math.min(lengthMs, Math.max(0, sourceMs - startMs)),
+          })
+        }
+        emit()
+        video.addEventListener("timeupdate", emit)
+        video.addEventListener("seeked", emit)
+        return () => {
+          video.removeEventListener("timeupdate", emit)
+          video.removeEventListener("seeked", emit)
+        }
+      },
+      onSeekMs: (outputMs) => {
+        const video = playerRef.current?.videoElement
+        if (!video) return
+        // Stay just inside the end so the range guard doesn't snap back.
+        const offset = Math.min(lengthMs - 50, Math.max(0, outputMs))
+        video.currentTime = (startMs + offset) / 1000
+      },
+    }),
+    [startMs, lengthMs]
+  )
+
+  useEffect(() => {
+    const video = playerRef.current?.videoElement
+    if (!video) return
+    const onTimeUpdate = () => {
+      if (video.currentTime < end) return
+      video.pause()
+      video.currentTime = start
+    }
+    const keepInRange = () => {
+      if (video.currentTime < start - 0.25 || video.currentTime >= end) {
+        video.currentTime = start
+      }
+    }
+    const onPlay = () => {
+      keepInRange()
+      onStartRef.current?.()
+    }
+    video.addEventListener("timeupdate", onTimeUpdate)
+    video.addEventListener("play", onPlay)
+    video.addEventListener("seeked", keepInRange)
+    return () => {
+      video.removeEventListener("timeupdate", onTimeUpdate)
+      video.removeEventListener("play", onPlay)
+      video.removeEventListener("seeked", keepInRange)
+    }
+  }, [start, end])
+
+  return (
+    <div className="ml-7 aspect-video w-[calc(100%-1.75rem)] max-w-md">
+      <VideoPlayer
+        ref={playerRef}
+        src={`${src}#t=${start.toFixed(2)},${end.toFixed(2)}`}
+        size="md"
+        preload="none"
+        className="size-full rounded-md"
+        editedClock={clipClock}
+      />
+    </div>
   )
 }
 

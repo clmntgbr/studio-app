@@ -50,6 +50,7 @@ import {
 import { useMediaTimeline } from "@/lib/timeline/hooks"
 import { useMediaTranscript } from "@/lib/transcript/hooks"
 import { cuesFromTranscriptAndTimeline } from "@/lib/watch/subtitle-cues"
+import { Loader2 } from "lucide-react"
 import { useParams } from "next/navigation"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
@@ -65,6 +66,12 @@ function isAdvancing(video: HTMLVideoElement) {
     video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA
   )
 }
+
+/** Steps a silence reanalyze re-runs before the timeline is rebuilt. */
+const REBUILD_STEP_KINDS = ["silence", "text"]
+const ACTIVE_STEP_STATUSES = ["queued", "running"]
+/** Safety net: never lock the timeline longer than this. */
+const REBUILD_TIMEOUT_MS = 3 * 60_000
 
 function BlurFillLayer({
   src,
@@ -137,14 +144,13 @@ function useCaptionPreviewFonts(enabled: boolean) {
   }, [enabled])
 }
 
-function previewObjectFit(
-  preset: OutputPreset | null
-): "contain" | "cover" {
+function previewObjectFit(preset: OutputPreset | null): "contain" | "cover" {
   if (!preset) return "cover"
   const family = formatFamily(preset)
   // Vertical / cropped formats fill the phone. Others letterbox with black bars.
   if (family === "portrait") return "cover"
-  if (preset.cropMode !== "none" && preset.aspectRatio === "9:16") return "cover"
+  if (preset.cropMode !== "none" && preset.aspectRatio === "9:16")
+    return "cover"
   return "contain"
 }
 
@@ -171,6 +177,13 @@ export default function MediaWatchPage() {
     null
   )
   const [styleSaving, setStyleSaving] = useState(false)
+  /** Set when a save triggers a reanalyze; cleared by the next save. */
+  const [rebuild, setRebuild] = useState<{
+    since: number
+    timedOut: boolean
+  } | null>(null)
+  const [saveError, setSaveError] = useState<string | null>(null)
+  const [lastTimelineEventAt, setLastTimelineEventAt] = useState(0)
 
   const { data: media } = useMedia(mediaId)
   const { data: stepsPayload } = useMediaSteps(mediaId)
@@ -188,9 +201,7 @@ export default function MediaWatchPage() {
   const burnSubtitles = !!configQuery.data?.burnSubtitles
   useCaptionPreviewFonts(burnSubtitles)
   const linkedStyleId = configQuery.data?.subtitleStyleId ?? null
-  const styleQuery = useSubtitleStyle(
-    burnSubtitles ? linkedStyleId : null
-  )
+  const styleQuery = useSubtitleStyle(burnSubtitles ? linkedStyleId : null)
   const activeStyle = styleQuery.data ?? null
 
   const timelineQuery = useMediaTimeline(mediaId)
@@ -203,17 +214,35 @@ export default function MediaWatchPage() {
     burnSubtitles
   )
 
-  useTimelineEvents(mediaId, useCallback(() => {}, []))
+  useTimelineEvents(
+    mediaId,
+    useCallback(() => setLastTimelineEventAt(Date.now()), [])
+  )
+
+  // Timeline is rebuilding from the save until: the reanalyzed steps are
+  // idle, a timeline.updated arrived after the save, and the timeline was
+  // refetched after that event (the refetch is deferred to the last rebuild
+  // by lib/query/invalidate.ts).
+  const rebuildStepsActive = steps.some(
+    (s) =>
+      REBUILD_STEP_KINDS.includes(s.kind) &&
+      ACTIVE_STEP_STATUSES.includes(s.status)
+  )
+  const timelineRebuilding =
+    !!rebuild &&
+    !rebuild.timedOut &&
+    (updateConfig.isPending ||
+      lastTimelineEventAt < rebuild.since ||
+      timelineQuery.dataUpdatedAt < lastTimelineEventAt ||
+      rebuildStepsActive ||
+      timelineQuery.isFetching)
 
   const draftLook = useMemo(() => {
     const base = draftFromSubtitleStyle(activeStyle)
     return stylePreview ? { ...base, ...stylePreview } : base
   }, [activeStyle, stylePreview])
 
-  const subtitleLook = useMemo(
-    () => lookFromDraft(draftLook),
-    [draftLook]
-  )
+  const subtitleLook = useMemo(() => lookFromDraft(draftLook), [draftLook])
 
   const subtitleCues = useMemo(() => {
     if (!burnSubtitles) return []
@@ -486,7 +515,7 @@ export default function MediaWatchPage() {
       <div
         className={
           settingsOpen
-            ? "relative min-h-svh w-full pointer-events-none select-none"
+            ? "pointer-events-none relative min-h-svh w-full select-none"
             : "relative min-h-svh w-full"
         }
         inert={settingsOpen ? true : undefined}
@@ -567,33 +596,57 @@ export default function MediaWatchPage() {
             </div>
           </div>
 
-          <div className="w-full px-2 sm:px-4">
-            {sourceDurationMs > 0 && timeline && segments.length > 0 ? (
-              <IntelligentTimeline
-                durationMs={sourceDurationMs}
-                outputDurationMs={outputDurationMs}
-                segments={segments}
-                decisions={editorDecisions}
-                playing={playing}
-                subscribe={timelinePlayer.subscribe}
-                onSeekSource={(ms) => timelinePlayer.seekAndPlay(ms)}
-                onPreviewDecision={(decision) =>
-                  timelinePlayer.previewSourceRange(
-                    decision.sourceStartMs,
-                    decision.sourceEndMs
-                  )
-                }
-              />
-            ) : (
-              <div className="rounded-xl border border-(--tl-border) bg-(--tl-bg) px-5 py-8 text-center text-sm text-(--tl-ruler)">
-                {timelineQuery.isPending
-                  ? "Loading timeline…"
-                  : "Timeline not ready — save silence settings to rebuild the edit."}
+          <div className="relative w-full px-2 sm:px-4">
+            {saveError ? (
+              <div
+                role="alert"
+                className="mb-2 rounded-lg border border-(--tl-border) bg-(--tl-surface) px-4 py-2 text-sm text-(--tl-orange-text)"
+              >
+                {saveError}
               </div>
-            )}
+            ) : null}
+            {timelineRebuilding ? (
+              <div
+                role="status"
+                aria-live="polite"
+                className="absolute inset-x-2 inset-y-0 z-20 flex items-center justify-center rounded-xl bg-(--tl-bg)/70 backdrop-blur-[2px] sm:inset-x-4"
+              >
+                <div className="flex h-8 items-center gap-2.5 rounded-full border border-(--tl-surface-border) bg-(--tl-surface) px-4 text-sm text-(--tl-fg) shadow-sm">
+                  <Loader2 className="size-4 animate-spin text-(--tl-orange)" />
+                  Reconstruction de la timeline…
+                </div>
+              </div>
+            ) : null}
+            <div
+              inert={timelineRebuilding || undefined}
+              aria-busy={timelineRebuilding || undefined}
+            >
+              {sourceDurationMs > 0 && timeline && segments.length > 0 ? (
+                <IntelligentTimeline
+                  durationMs={sourceDurationMs}
+                  outputDurationMs={outputDurationMs}
+                  segments={segments}
+                  decisions={editorDecisions}
+                  playing={playing}
+                  subscribe={timelinePlayer.subscribe}
+                  onSeekSource={(ms) => timelinePlayer.seekAndPlay(ms)}
+                  onPreviewDecision={(decision) =>
+                    timelinePlayer.previewSourceRange(
+                      decision.sourceStartMs,
+                      decision.sourceEndMs
+                    )
+                  }
+                />
+              ) : (
+                <div className="rounded-xl border border-(--tl-border) bg-(--tl-bg) px-5 py-8 text-center text-sm text-(--tl-ruler)">
+                  {timelineQuery.isPending
+                    ? "Loading timeline…"
+                    : "Timeline not ready — save silence settings to rebuild the edit."}
+                </div>
+              )}
+            </div>
           </div>
         </main>
-
       </div>
 
       <MediaSettingsDrawer
@@ -614,6 +667,8 @@ export default function MediaWatchPage() {
         clipsToggling={updateClipMut.isPending}
         onOutputPresetPreview={setPreviewPresetId}
         onSubtitleStylePreview={setStylePreview}
+        clipVideoSrc={src}
+        onClipPreviewStart={() => playerRef.current?.pause()}
         onToggleClip={(clipId, selected) => {
           void onToggleClip(clipId, selected)
         }}
@@ -621,8 +676,23 @@ export default function MediaWatchPage() {
           if (patch.outputPresetId) {
             setPreviewPresetId(patch.outputPresetId)
           }
+          // Close right away; the save (and timeline rebuild) runs in the
+          // background with a loader on the timeline.
           skipPreviewRevertRef.current = true
+          setSettingsOpen(false)
+          setSaveError(null)
           setStyleSaving(true)
+          if (reanalyze) {
+            const since = Date.now()
+            setRebuild({ since, timedOut: false })
+            window.setTimeout(() => {
+              setRebuild((current) =>
+                current?.since === since
+                  ? { ...current, timedOut: true }
+                  : current
+              )
+            }, REBUILD_TIMEOUT_MS)
+          }
           void (async () => {
             try {
               let styleId = linkedStyleId
@@ -673,9 +743,16 @@ export default function MediaWatchPage() {
                 reanalyze,
               })
               setStylePreview(null)
-              setSettingsOpen(false)
-            } catch {
+            } catch (err) {
               skipPreviewRevertRef.current = false
+              setRebuild(null)
+              setStylePreview(null)
+              setPreviewPresetId(configQuery.data?.outputPresetId ?? null)
+              setSaveError(
+                err instanceof Error && err.message
+                  ? `Échec de l'enregistrement : ${err.message}`
+                  : "Échec de l'enregistrement des réglages."
+              )
             } finally {
               setStyleSaving(false)
             }

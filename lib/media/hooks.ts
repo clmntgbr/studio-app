@@ -1,6 +1,7 @@
 "use client"
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { queueInvalidation } from "@/lib/query/invalidate"
 import { queryKeys } from "@/lib/query/keys"
 import {
   createMediaFromURL,
@@ -166,18 +167,15 @@ export function useUpdateMediaConfiguration(mediaId: string) {
       }
       return cfg
     },
-    onSuccess: (_cfg, input) => {
-      void queryClient.invalidateQueries({
-        queryKey: queryKeys.media.configuration(mediaId),
-      })
+    onSuccess: (cfg, input) => {
+      // PATCH returns the saved configuration: no refetch needed.
+      queryClient.setQueryData(queryKeys.media.configuration(mediaId), cfg)
       const { reanalyze } = normalizeConfigUpdate(input)
       if (reanalyze) {
-        void queryClient.invalidateQueries({
-          queryKey: queryKeys.media.steps(mediaId),
-        })
-        void queryClient.invalidateQueries({
-          queryKey: queryKeys.media.detections(mediaId),
-        })
+        // Show the queued steps; detections/timeline follow realtime events.
+        queueInvalidation(queryClient, mediaId, [
+          queryKeys.media.steps(mediaId),
+        ])
       }
     },
   })

@@ -2,8 +2,14 @@
 
 import { queryKeys } from "@/lib/query/keys"
 import type { Media, MediaStepsPayload } from "@/lib/media/types"
+import {
+  noteRebuildStepCompleted,
+  queueInvalidation,
+  REBUILD_STEPS,
+  rebuildStepsActive,
+} from "@/lib/query/invalidate"
 import { subscribeRealtime } from "@/lib/realtime/subscribe"
-import { useQueryClient } from "@tanstack/react-query"
+import { useQueryClient, type QueryKey } from "@tanstack/react-query"
 import { useEffect } from "react"
 
 const MEDIA_EVENT_TYPES = new Set([
@@ -32,51 +38,107 @@ export function useMediaEvents(mediaId: string | null) {
         return
       }
 
-      void queryClient.invalidateQueries({
-        queryKey: queryKeys.media.list(),
-      })
-      void queryClient.invalidateQueries({
-        queryKey: queryKeys.media.detail(mediaId),
-      })
-      void queryClient.invalidateQueries({
-        queryKey: queryKeys.media.steps(mediaId),
-      })
+      const completedStep =
+        event.type === "media.step_completed" ? event.step : ""
+      const isStepEvent =
+        event.type === "media.step_started" ||
+        event.type === "media.step_completed" ||
+        event.type === "media.step_failed"
 
-      if (
-        event.type === "media.updated" ||
-        event.step === "proxy" ||
-        event.step === "probe"
-      ) {
-        void queryClient.invalidateQueries({
-          queryKey: queryKeys.media.playback(mediaId),
-        })
+      // Light: cheap status payloads, coalesced (see queueInvalidation).
+      const light: QueryKey[] = []
+
+      if (isStepEvent && REBUILD_STEPS.has(event.step)) {
+        // Reanalyze steps: apply the status from the event instead of
+        // refetching per event; reconcile steps + detail once when idle.
+        patchStepStatus(
+          queryClient,
+          mediaId,
+          event.step,
+          STEP_STATUS[event.type]
+        )
+        if (completedStep) noteRebuildStepCompleted(queryClient, mediaId)
+        if (!rebuildStepsActive(queryClient, mediaId)) {
+          light.push(
+            queryKeys.media.detail(mediaId),
+            queryKeys.media.steps(mediaId)
+          )
+        }
+      } else {
+        light.push(
+          queryKeys.media.list(),
+          queryKeys.media.detail(mediaId),
+          queryKeys.media.steps(mediaId)
+        )
       }
 
+      // Playback only changes when a proxy appears — not on every status flip.
+      const playback = queryClient.getQueryData<{ kind?: string }>(
+        queryKeys.media.playback(mediaId)
+      )
       if (
-        event.type === "detections.updated" ||
-        event.step === "silence" ||
-        event.step === "text" ||
-        event.step === "llm"
+        completedStep === "proxy" ||
+        completedStep === "probe" ||
+        (event.type === "media.updated" && playback?.kind !== "proxy")
       ) {
-        void queryClient.invalidateQueries({
-          queryKey: queryKeys.media.detections(mediaId),
-        })
+        light.push(queryKeys.media.playback(mediaId))
       }
 
-      if (
-        event.type === "media.updated" ||
-        event.step === "llm" ||
-        event.step === "transcribe"
-      ) {
-        void queryClient.invalidateQueries({
-          queryKey: queryKeys.media.llmArtifacts(mediaId),
-        })
-        void queryClient.invalidateQueries({
-          queryKey: queryKeys.clips.byMedia(mediaId),
-        })
+      if (completedStep === "llm" || completedStep === "transcribe") {
+        light.push(queryKeys.media.llmArtifacts(mediaId))
+        light.push(queryKeys.clips.byMedia(mediaId))
+      }
+
+      if (light.length) queueInvalidation(queryClient, mediaId, light)
+
+      // Heavy: detections (~MB) refetch once the rebuild has settled.
+      if (event.type === "detections.updated" || completedStep === "llm") {
+        queueInvalidation(
+          queryClient,
+          mediaId,
+          [queryKeys.media.detections(mediaId)],
+          { heavy: true }
+        )
       }
     })
   }, [mediaId, queryClient])
+}
+
+const STEP_STATUS: Record<string, string> = {
+  "media.step_started": "running",
+  "media.step_completed": "completed",
+  "media.step_failed": "failed",
+}
+
+/** Apply a step status from a realtime event to the cached steps + detail. */
+function patchStepStatus(
+  queryClient: ReturnType<typeof useQueryClient>,
+  mediaId: string,
+  step: string,
+  status: string | undefined
+) {
+  if (!step || !status) return
+  const apply = <T extends { kind: string; status: string; progress: number }>(
+    steps: T[]
+  ) =>
+    steps.map((s) =>
+      s.kind === step
+        ? {
+            ...s,
+            status,
+            progress: status === "completed" ? 1 : s.progress,
+          }
+        : s
+    )
+
+  queryClient.setQueryData<MediaStepsPayload>(
+    queryKeys.media.steps(mediaId),
+    (prev) =>
+      prev?.steps?.length ? { ...prev, steps: apply(prev.steps) } : prev
+  )
+  queryClient.setQueryData<Media>(queryKeys.media.detail(mediaId), (prev) =>
+    prev?.steps?.length ? { ...prev, steps: apply(prev.steps) } : prev
+  )
 }
 
 function patchStepProgress(

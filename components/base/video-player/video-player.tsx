@@ -50,6 +50,8 @@ export type VideoPlayerProps = {
   size?: VideoPlayerSize
   className?: string
   muted?: boolean
+  /** `none` makes no request until play (many players on one page). */
+  preload?: "none" | "metadata" | "auto"
   /**
    * When set, scrubber + clock use cleaned (output) time instead of the
    * underlying source media clock — required when playback skips cuts.
@@ -78,6 +80,7 @@ export const VideoPlayer = forwardRef<VideoPlayerRef, VideoPlayerProps>(
       size = "md",
       className,
       muted: mutedProp = false,
+      preload = "metadata",
       editedClock,
     },
     ref
@@ -231,6 +234,7 @@ export const VideoPlayer = forwardRef<VideoPlayerRef, VideoPlayerProps>(
     return (
       <div
         ref={rootRef}
+        data-video-player=""
         tabIndex={0}
         className={cn(
           "group relative overflow-hidden rounded-xl bg-black outline-none",
@@ -244,7 +248,7 @@ export const VideoPlayer = forwardRef<VideoPlayerRef, VideoPlayerProps>(
           ref={videoRef}
           className="size-full object-contain"
           playsInline
-          preload="metadata"
+          preload={preload}
           autoPlay={autoPlay}
           muted={muted}
           src={src}

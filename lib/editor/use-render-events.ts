@@ -69,6 +69,7 @@ export function useRenderEvents(mediaId: string | null) {
       })
       void queryClient.invalidateQueries({
         queryKey: queryKeys.media.detail(mediaId),
+        exact: true,
       })
     })
   }, [mediaId, queryClient])

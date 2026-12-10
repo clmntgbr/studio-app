@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils"
 import {
   LocateFixed,
   Maximize,
+  RotateCcw,
   Scissors,
   ZoomIn,
   ZoomOut,
@@ -19,6 +20,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type ReactNode,
   type PointerEvent as ReactPointerEvent,
 } from "react"
 
@@ -160,6 +162,10 @@ function formatCutBadge(ms: number) {
   return `−${formatFrSecondsValue(ms)} s`
 }
 
+function plural(count: number, one: string, many: string) {
+  return `${count} ${count > 1 ? many : one}`
+}
+
 function cutKindLabel(type: string) {
   switch (type) {
     case "silence":
@@ -229,9 +235,7 @@ function effectiveCutsFromSegments(
       }
     }
     const type =
-      hesitationScore > silenceScore
-        ? (best?.type ?? "filler")
-        : "silence"
+      hesitationScore > silenceScore ? (best?.type ?? "filler") : "silence"
     return {
       // One detection can overlap several gaps: key by the gap, not the detection.
       id: `gap-${gap.start}-${gap.end}`,
@@ -427,10 +431,7 @@ function drawTrack(
     const trackX = i * BAR_PITCH
     const timeMs = (trackX + BAR_WIDTH / 2) / pxPerMs
     if (timeMs > durationMs) break
-    while (
-      cutIndex < cuts.length &&
-      cuts[cutIndex].sourceEndMs <= timeMs
-    ) {
+    while (cutIndex < cuts.length && cuts[cutIndex].sourceEndMs <= timeMs) {
       cutIndex++
     }
     const cut =
@@ -448,6 +449,37 @@ function drawTrack(
   ctx.restore()
 }
 
+export type TimelineCut = Pick<
+  EffectiveCut,
+  "id" | "type" | "label" | "sourceStartMs" | "sourceEndMs"
+>
+
+/** A source range the user forced to keep (undo needs `overrideId`). */
+export type KeptRange = {
+  sourceStartMs: number
+  sourceEndMs: number
+  overrideId?: string
+}
+
+/** Merge overlapping/adjacent kept ranges; keep any known override id. */
+function mergeKeptRanges(ranges: KeptRange[]): KeptRange[] {
+  const sorted = ranges
+    .filter((r) => r.sourceEndMs > r.sourceStartMs)
+    .slice()
+    .sort((a, b) => a.sourceStartMs - b.sourceStartMs)
+  const out: KeptRange[] = []
+  for (const range of sorted) {
+    const last = out[out.length - 1]
+    if (last && range.sourceStartMs <= last.sourceEndMs + 50) {
+      last.sourceEndMs = Math.max(last.sourceEndMs, range.sourceEndMs)
+      last.overrideId = last.overrideId ?? range.overrideId
+    } else {
+      out.push({ ...range })
+    }
+  }
+  return out
+}
+
 export function IntelligentTimeline({
   durationMs,
   outputDurationMs,
@@ -457,6 +489,9 @@ export function IntelligentTimeline({
   subscribe,
   onSeekSource,
   onPreviewDecision,
+  keptRanges = [],
+  onKeepCut,
+  onUndoKeep,
 }: {
   durationMs: number
   outputDurationMs: number
@@ -466,12 +501,19 @@ export function IntelligentTimeline({
   subscribe: (listener: (time: PlaybackTime) => void) => () => void
   onSeekSource: (sourceMs: number) => void
   onPreviewDecision: (decision: EditorDecision) => void
+  /** Ranges forced to keep; shown dashed, with undo when an id is known. */
+  keptRanges?: KeptRange[]
+  /** Hover action on a cut: keep it instead of removing it. */
+  onKeepCut?: (cut: TimelineCut) => void
+  /** Hover action on a kept range: remove it again. */
+  onUndoKeep?: (overrideId: string) => void
 }) {
   const [zoom, setZoom] = useState(DEFAULT_ZOOM)
   const [viewportWidth, setViewportWidth] = useState(0)
   const [viewLeftRatio, setViewLeftRatio] = useState(0)
   const [viewWidthRatio, setViewWidthRatio] = useState(1)
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const mergedKept = useMemo(() => mergeKeptRanges(keptRanges), [keptRanges])
 
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const viewportRef = useRef<HTMLDivElement>(null)
@@ -504,6 +546,21 @@ export function IntelligentTimeline({
     () => cuts.filter((c) => c.type !== "silence"),
     [cuts]
   )
+  // One count per cut, under its dominant kind: a filler inside a silence
+  // (or any other cut) is not counted on its own.
+  const textCounts = useMemo(() => {
+    const counts = { filler: 0, repetition: 0, false_start: 0 }
+    for (const cut of cuts) {
+      if (
+        cut.type === "filler" ||
+        cut.type === "repetition" ||
+        cut.type === "false_start"
+      ) {
+        counts[cut.type] += 1
+      }
+    }
+    return counts
+  }, [cuts])
 
   const keepMs =
     outputDurationMs > 0
@@ -835,8 +892,12 @@ export function IntelligentTimeline({
               style={{ color: COLORS.label }}
             />
             <span style={{ color: COLORS.fg }}>
-              {silenceCuts.length} silences · {hesitationCuts.length}{" "}
-              hésitations
+              {[
+                plural(silenceCuts.length, "silence", "silences"),
+                plural(textCounts.filler, "hésitation", "hésitations"),
+                plural(textCounts.repetition, "répétition", "répétitions"),
+                plural(textCounts.false_start, "faux départ", "faux départs"),
+              ].join(" · ")}
             </span>
             <span
               className="font-semibold tabular-nums"
@@ -910,12 +971,9 @@ export function IntelligentTimeline({
               const silence = cut.type === "silence"
               const badge = showBadges && cutMs >= BADGE_MIN_MS
               return (
-                <button
+                <div
                   key={cut.id}
-                  type="button"
-                  title={`${cut.label} · ${formatCutBadge(cutMs)}`}
-                  aria-label={`${cut.label} ${formatCutBadge(cutMs)}`}
-                  className="absolute z-[2] outline-none"
+                  className="group/cut absolute z-[2] focus-within:z-30 hover:z-30"
                   style={{
                     top: BADGE_TOP,
                     height: TRACK_H - BADGE_TOP,
@@ -926,56 +984,144 @@ export function IntelligentTimeline({
                     ),
                     minWidth: 2,
                   }}
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    setSelectedId(cut.id)
-                    if (cut.preview) onPreviewDecision(cut.preview)
-                    else onSeekSource(cut.sourceStartMs)
-                  }}
+                  onClick={(event) => event.stopPropagation()}
                 >
-                  {badge ? (
-                    <span
-                      className={cn(
-                        "absolute top-0 left-1/2 -translate-x-1/2 rounded-full px-1.5 text-[11px] font-bold whitespace-nowrap tabular-nums",
-                        active && "ring-1 ring-(--tl-fg)"
-                      )}
-                      style={{
-                        height: BADGE_H,
-                        lineHeight: `${BADGE_H}px`,
-                        background: silence ? COLORS.hatch : COLORS.orange,
-                        color: silence ? COLORS.label : COLORS.badgeText,
-                      }}
-                    >
-                      {formatCutBadge(cutMs)}
-                    </span>
-                  ) : silence ? (
-                    <span
-                      className={cn(
-                        "absolute inset-x-0 top-0.5",
-                        active && "ring-1 ring-(--tl-fg)"
-                      )}
-                      style={{
-                        height: BADGE_H - 2,
-                        background: COLORS.hatch,
-                      }}
-                    />
+                  <button
+                    type="button"
+                    aria-label={`${cut.label} ${formatCutBadge(cutMs)}`}
+                    className="absolute inset-0 outline-none"
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      setSelectedId(cut.id)
+                      if (cut.preview) onPreviewDecision(cut.preview)
+                      else onSeekSource(cut.sourceStartMs)
+                    }}
+                  >
+                    {badge ? (
+                      <span
+                        className={cn(
+                          "absolute top-0 left-1/2 -translate-x-1/2 rounded-full px-1.5 text-[11px] font-bold whitespace-nowrap tabular-nums",
+                          active && "ring-1 ring-(--tl-fg)"
+                        )}
+                        style={{
+                          height: BADGE_H,
+                          lineHeight: `${BADGE_H}px`,
+                          background: silence ? COLORS.hatch : COLORS.orange,
+                          color: silence ? COLORS.label : COLORS.badgeText,
+                        }}
+                      >
+                        {formatCutBadge(cutMs)}
+                      </span>
+                    ) : silence ? (
+                      <span
+                        className={cn(
+                          "absolute inset-x-0 top-0.5",
+                          active && "ring-1 ring-(--tl-fg)"
+                        )}
+                        style={{
+                          height: BADGE_H - 2,
+                          background: COLORS.hatch,
+                        }}
+                      />
+                    ) : null}
+                    {!silence ? (
+                      <span
+                        className={cn(
+                          "absolute inset-x-0",
+                          active && !badge && "ring-1 ring-(--tl-fg)"
+                        )}
+                        style={{
+                          top: PANEL_TOP - BADGE_TOP,
+                          height: CAP_H,
+                          background: COLORS.orange,
+                        }}
+                      />
+                    ) : null}
+                  </button>
+                  {onKeepCut ? (
+                    <HoverCard top={PANEL_TOP - BADGE_TOP + 10}>
+                      <span style={{ color: COLORS.label }}>
+                        {cut.label} ·{" "}
+                        <span
+                          className="font-semibold tabular-nums"
+                          style={{ color: COLORS.fg }}
+                        >
+                          {formatCutBadge(cutMs)}
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        className="flex h-6 items-center gap-1.5 rounded-full px-2.5 font-medium"
+                        style={{
+                          background: COLORS.orange,
+                          color: COLORS.badgeText,
+                        }}
+                        onClick={() =>
+                          onKeepCut({
+                            id: cut.id,
+                            type: cut.type,
+                            label: cut.label,
+                            sourceStartMs: cut.sourceStartMs,
+                            sourceEndMs: cut.sourceEndMs,
+                          })
+                        }
+                      >
+                        <RotateCcw className="size-3" />
+                        Garder
+                      </button>
+                    </HoverCard>
                   ) : null}
-                  {!silence ? (
-                    <span
-                      className={cn(
-                        "absolute inset-x-0",
-                        active && !badge && "ring-1 ring-(--tl-fg)"
-                      )}
-                      style={{
-                        top: PANEL_TOP - BADGE_TOP,
-                        height: CAP_H,
-                        background: COLORS.orange,
-                      }}
-                    />
-                  ) : null}
-                </button>
+                </div>
               )
             })}
+
+            {/* Ranges the user chose to keep */}
+            {mergedKept.map((range) => (
+              <div
+                key={`kept-${range.sourceStartMs}-${range.sourceEndMs}`}
+                className="group/cut absolute z-[2] focus-within:z-30 hover:z-30"
+                style={{
+                  top: PANEL_TOP,
+                  height: PANEL_H,
+                  ...sourceSpan(
+                    range.sourceStartMs,
+                    range.sourceEndMs,
+                    durationMs
+                  ),
+                  minWidth: 2,
+                }}
+              >
+                <div
+                  className="absolute inset-0 rounded-sm border border-dashed"
+                  style={{ borderColor: COLORS.orange }}
+                />
+                <HoverCard top={10}>
+                  <span style={{ color: COLORS.label }}>
+                    Gardé ·{" "}
+                    <span
+                      className="font-semibold tabular-nums"
+                      style={{ color: COLORS.fg }}
+                    >
+                      {formatFrSeconds(range.sourceEndMs - range.sourceStartMs)}
+                    </span>
+                  </span>
+                  {range.overrideId && onUndoKeep ? (
+                    <button
+                      type="button"
+                      className="flex h-6 items-center gap-1.5 rounded-full border px-2.5 font-medium"
+                      style={{
+                        borderColor: COLORS.surfaceBorder,
+                        color: COLORS.fg,
+                      }}
+                      onClick={() => onUndoKeep(range.overrideId as string)}
+                    >
+                      <Scissors className="size-3" />
+                      Couper à nouveau
+                    </button>
+                  ) : null}
+                </HoverCard>
+              </div>
+            ))}
 
             <div
               ref={playheadRef}
@@ -1045,6 +1191,23 @@ export function IntelligentTimeline({
   )
 }
 
+/** Small action card shown while hovering a cut / kept range. */
+function HoverCard({ top, children }: { top: number; children: ReactNode }) {
+  return (
+    <div
+      className="pointer-events-none absolute left-1/2 flex -translate-x-1/2 items-center gap-3 rounded-lg border px-3 py-2 text-xs whitespace-nowrap opacity-0 shadow-md transition-opacity group-focus-within/cut:pointer-events-auto group-focus-within/cut:opacity-100 group-hover/cut:pointer-events-auto group-hover/cut:opacity-100"
+      style={{
+        top,
+        background: COLORS.surface,
+        borderColor: COLORS.surfaceBorder,
+      }}
+      onClick={(event) => event.stopPropagation()}
+    >
+      {children}
+    </div>
+  )
+}
+
 function Legend({
   swatch,
   label,
@@ -1058,10 +1221,7 @@ function Legend({
     <div className="flex items-center gap-1.5 text-sm whitespace-nowrap">
       <span className="size-2.5 shrink-0 rounded-[2px]" style={swatch} />
       <span style={{ color: COLORS.label }}>{label}</span>
-      <span
-        className="font-semibold tabular-nums"
-        style={{ color: COLORS.fg }}
-      >
+      <span className="font-semibold tabular-nums" style={{ color: COLORS.fg }}>
         {value}
       </span>
     </div>

@@ -224,7 +224,9 @@ export async function uploadFile(
       headers: file.type ? { "Content-Type": file.type } : undefined,
     })
     if (!put.ok) {
-      throw new Error(`Failed to upload part ${part.partNumber} (${put.status})`)
+      throw new Error(
+        `Failed to upload part ${part.partNumber} (${put.status})`
+      )
     }
     let etag = put.headers.get("etag") || put.headers.get("ETag") || ""
     etag = etag.replaceAll('"', "").trim()
@@ -238,4 +240,60 @@ export async function uploadFile(
   }
 
   return completeUpload(init.mediaId, init.uploadId, completed)
+}
+
+export type CutOverride = {
+  id: string
+  mediaFileId: string
+  kind?: string | null
+  action: "keep" | "remove"
+  sourceStartMs: number
+  sourceEndMs: number
+  createdAt: string
+}
+
+export async function listCutOverrides(
+  mediaId: string
+): Promise<CutOverride[]> {
+  const response = await fetch(`/api/media/${mediaId}/overrides`, {
+    method: "GET",
+  })
+  if (!response.ok) {
+    throw await parseApiError(response, "Failed to list overrides")
+  }
+  return response.json()
+}
+
+/** Force a source range to be kept (or removed) when the timeline rebuilds. */
+export async function createCutOverride(
+  mediaId: string,
+  input: {
+    action: "keep" | "remove"
+    sourceStartMs: number
+    sourceEndMs: number
+    kind?: string
+  }
+): Promise<CutOverride> {
+  const response = await fetch(`/api/media/${mediaId}/overrides`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      ...input,
+      sourceStartMs: Math.max(0, Math.round(input.sourceStartMs)),
+      sourceEndMs: Math.round(input.sourceEndMs),
+    }),
+  })
+  if (!response.ok) {
+    throw await parseApiError(response, "Failed to create override")
+  }
+  return response.json()
+}
+
+export async function deleteCutOverride(overrideId: string): Promise<void> {
+  const response = await fetch(`/api/overrides/${overrideId}`, {
+    method: "DELETE",
+  })
+  if (!response.ok) {
+    throw await parseApiError(response, "Failed to delete override")
+  }
 }

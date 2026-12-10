@@ -4,7 +4,11 @@ import {
   VideoPlayer,
   type VideoPlayerRef,
 } from "@/components/base/video-player/video-player"
-import { IntelligentTimeline } from "@/components/editor/intelligent-timeline"
+import {
+  IntelligentTimeline,
+  type KeptRange,
+  type TimelineCut,
+} from "@/components/editor/intelligent-timeline"
 import { MediaSettingsDrawer } from "@/components/media/media-settings-drawer"
 import {
   SubtitleOverlay,
@@ -19,12 +23,18 @@ import {
   useMedia,
   useMediaConfiguration,
   useMediaDetections,
+  useMediaOverrides,
   useMediaPlayback,
   useMediaSteps,
   useMediaClips,
   useUpdateClip,
   useUpdateMediaConfiguration,
 } from "@/lib/media/hooks"
+import {
+  createCutOverride,
+  deleteCutOverride,
+  type CutOverride,
+} from "@/lib/media/api"
 import { useMediaEvents } from "@/lib/media/use-media-events"
 import {
   formatFamily,
@@ -48,9 +58,16 @@ import {
   type SubtitleStyleDraft,
 } from "@/lib/subtitle-styles/types"
 import { useMediaTimeline } from "@/lib/timeline/hooks"
+import {
+  cutRangeInTimeline,
+  keepRangeInTimeline,
+} from "@/lib/timeline/optimistic"
+import type { Timeline } from "@/lib/timeline/types"
 import { useMediaTranscript } from "@/lib/transcript/hooks"
 import { cuesFromTranscriptAndTimeline } from "@/lib/watch/subtitle-cues"
 import { Loader2 } from "lucide-react"
+import { queryKeys } from "@/lib/query/keys"
+import { useQueryClient } from "@tanstack/react-query"
 import { useParams } from "next/navigation"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
@@ -183,6 +200,13 @@ export default function MediaWatchPage() {
     timedOut: boolean
   } | null>(null)
   const [saveError, setSaveError] = useState<string | null>(null)
+  /**
+   * Keep overrides created this session — fallback for undo when the API
+   * can't list overrides. Optimistic entries use a `temp-` id until saved.
+   */
+  const [sessionKeeps, setSessionKeeps] = useState<CutOverride[]>([])
+  /** Temp keeps re-cut before their POST returned: delete once saved. */
+  const cancelledKeepsRef = useRef(new Set<string>())
   const [lastTimelineEventAt, setLastTimelineEventAt] = useState(0)
 
   const { data: media } = useMedia(mediaId)
@@ -279,6 +303,187 @@ export default function MediaWatchPage() {
       ),
     [detectionsQuery.data, timeline?.decisions]
   )
+  const overridesQuery = useMediaOverrides(mediaId)
+  const queryClient = useQueryClient()
+
+  // Ranges kept by the user: timeline decisions (always), plus keep
+  // overrides from the API (with ids → undo survives reload) and this
+  // session's overrides (undo even when the API can't list them).
+  const knownOverrides = useMemo(() => {
+    const byId = new Map<string, CutOverride>()
+    for (const o of overridesQuery.data ?? []) byId.set(o.id, o)
+    for (const o of sessionKeeps) byId.set(o.id, o)
+    return byId
+  }, [overridesQuery.data, sessionKeeps])
+
+  const keptRanges = useMemo<KeptRange[]>(
+    () => [
+      ...editorDecisions
+        .filter((d) => d.modifiedByUser && d.effectiveAction === "keep")
+        .map((d) => ({
+          sourceStartMs: d.sourceStartMs,
+          sourceEndMs: d.sourceEndMs,
+        })),
+      ...[...knownOverrides.values()]
+        .filter((o) => o.action === "keep")
+        .map((o) => ({
+          sourceStartMs: o.sourceStartMs,
+          sourceEndMs: o.sourceEndMs,
+          // Temp (unsaved) keeps can be re-cut too: the delete waits for
+          // the save (see keepCut).
+          overrideId: o.id,
+        })),
+    ],
+    [editorDecisions, knownOverrides]
+  )
+
+  const detectionRanges = useMemo(
+    () =>
+      new Map(
+        (detectionsQuery.data ?? []).map((d) => [
+          d.id,
+          { startMs: d.sourceStartMs, endMs: d.sourceEndMs },
+        ])
+      ),
+    [detectionsQuery.data]
+  )
+
+  /**
+   * Apply a timeline edit to the cache right away and return an undo that
+   * restores the previous timeline — unless the server's one replaced it.
+   */
+  function applyOptimisticTimeline(
+    edit: (current: Timeline) => Timeline
+  ): () => void {
+    const key = queryKeys.timeline.byMedia(mediaId)
+    const previous = queryClient.getQueryData<Timeline>(key)
+    if (!previous) return () => {}
+    const optimistic = edit(previous)
+    queryClient.setQueryData<Timeline>(key, optimistic)
+    return () => {
+      if (queryClient.getQueryData<Timeline>(key) === optimistic) {
+        queryClient.setQueryData<Timeline>(key, previous)
+      } else {
+        void queryClient.invalidateQueries({ queryKey: key, exact: true })
+      }
+    }
+  }
+
+  function setOverridesCache(update: (list: CutOverride[]) => CutOverride[]) {
+    queryClient.setQueryData<CutOverride[]>(
+      queryKeys.media.overrides(mediaId),
+      (prev) => (prev ? update(prev) : prev)
+    )
+    setSessionKeeps(update)
+  }
+
+  async function keepCut(cut: TimelineCut) {
+    if (!mediaId) return
+    setSaveError(null)
+    const range = { startMs: cut.sourceStartMs, endMs: cut.sourceEndMs }
+    const tempId = `temp-${cut.id}-${Date.now()}`
+    const temp: CutOverride = {
+      id: tempId,
+      mediaFileId: mediaId,
+      action: "keep",
+      sourceStartMs: cut.sourceStartMs,
+      sourceEndMs: cut.sourceEndMs,
+      createdAt: new Date().toISOString(),
+    }
+    // Instant: the cut disappears and the range shows as kept.
+    const revertTimeline = applyOptimisticTimeline((tl) =>
+      keepRangeInTimeline(tl, range, detectionRanges)
+    )
+    setOverridesCache((list) => [...list, temp])
+    let saved: CutOverride
+    try {
+      saved = await createCutOverride(mediaId, {
+        action: "keep",
+        sourceStartMs: cut.sourceStartMs,
+        sourceEndMs: cut.sourceEndMs,
+      })
+    } catch (err) {
+      if (cancelledKeepsRef.current.delete(tempId)) {
+        // Already re-cut by the user: the failed keep needs no revert.
+        void queryClient.invalidateQueries({
+          queryKey: queryKeys.timeline.byMedia(mediaId),
+          exact: true,
+        })
+        return
+      }
+      revertTimeline()
+      setOverridesCache((list) => list.filter((o) => o.id !== tempId))
+      setSaveError(
+        err instanceof Error && err.message
+          ? `Impossible de garder ce passage : ${err.message}`
+          : "Impossible de garder ce passage."
+      )
+      return
+    }
+
+    if (cancelledKeepsRef.current.delete(tempId)) {
+      // Re-cut while saving: the UI already shows the cut, just delete it.
+      try {
+        await deleteCutOverride(saved.id)
+      } catch (err) {
+        resyncKeeps()
+        setSaveError(
+          err instanceof Error && err.message
+            ? `Impossible de recouper ce passage : ${err.message}`
+            : "Impossible de recouper ce passage."
+        )
+      }
+      return
+    }
+    setOverridesCache((list) => list.map((o) => (o.id === tempId ? saved : o)))
+  }
+
+  /** Drop local guesses and reload the real timeline + overrides. */
+  function resyncKeeps() {
+    setSessionKeeps([])
+    void queryClient.invalidateQueries({
+      queryKey: queryKeys.timeline.byMedia(mediaId),
+      exact: true,
+    })
+    void queryClient.invalidateQueries({
+      queryKey: queryKeys.media.overrides(mediaId),
+      exact: true,
+    })
+  }
+
+  async function undoKeep(overrideId: string) {
+    const override = knownOverrides.get(overrideId)
+    if (!override) return
+    setSaveError(null)
+    const range = {
+      startMs: override.sourceStartMs,
+      endMs: override.sourceEndMs,
+    }
+    // Instant: the range is cut again and loses its kept marker.
+    const revertTimeline = applyOptimisticTimeline((tl) =>
+      cutRangeInTimeline(tl, range, detectionRanges)
+    )
+    setOverridesCache((list) => list.filter((o) => o.id !== overrideId))
+    if (overrideId.startsWith("temp-")) {
+      // Its POST is still in flight: keepCut deletes it once saved.
+      cancelledKeepsRef.current.add(overrideId)
+      return
+    }
+    try {
+      await deleteCutOverride(overrideId)
+    } catch (err) {
+      revertTimeline()
+      setOverridesCache((list) =>
+        list.some((o) => o.id === overrideId) ? list : [...list, override]
+      )
+      setSaveError(
+        err instanceof Error && err.message
+          ? `Impossible de recouper ce passage : ${err.message}`
+          : "Impossible de recouper ce passage."
+      )
+    }
+  }
+
   const sourceDurationMs = useMemo(() => {
     if (media?.durationMs && media.durationMs > 0) return media.durationMs
     let maxMs = 0
@@ -636,6 +841,9 @@ export default function MediaWatchPage() {
                       decision.sourceEndMs
                     )
                   }
+                  keptRanges={keptRanges}
+                  onKeepCut={(cut) => void keepCut(cut)}
+                  onUndoKeep={(id) => void undoKeep(id)}
                 />
               ) : (
                 <div className="rounded-xl border border-(--tl-border) bg-(--tl-bg) px-5 py-8 text-center text-sm text-(--tl-ruler)">

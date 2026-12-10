@@ -16,6 +16,8 @@ export const queryKeys = {
       [...queryKeys.media.detail(id), "playback"] as const,
     configuration: (id: string) =>
       [...queryKeys.media.detail(id), "configuration"] as const,
+    overrides: (id: string) =>
+      [...queryKeys.media.detail(id), "overrides"] as const,
   },
   clips: {
     all: ["clips"] as const,

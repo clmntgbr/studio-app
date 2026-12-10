@@ -12,6 +12,7 @@ import {
   listMedia,
   listMediaClips,
   listMediaDetections,
+  listCutOverrides,
   listMediaLLMArtifacts,
   mediaStreamUrl,
   reanalyzeMedia,
@@ -128,6 +129,17 @@ export function useMediaPlayback(mediaId: string | null, enabled = true) {
     placeholderData: (previous) => previous,
     refetchInterval: (query) =>
       query.state.data?.kind === "source" ? 8_000 : false,
+  })
+}
+
+/** User keep/remove overrides; lets the editor undo a kept cut after reload. */
+export function useMediaOverrides(mediaId: string | null) {
+  return useQuery({
+    queryKey: queryKeys.media.overrides(mediaId ?? ""),
+    queryFn: () => listCutOverrides(mediaId as string),
+    enabled: !!mediaId,
+    // Older APIs have no list route: fall back to session-only undo.
+    retry: false,
   })
 }
 

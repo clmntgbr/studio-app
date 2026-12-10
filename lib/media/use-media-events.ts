@@ -38,6 +38,21 @@ export function useMediaEvents(mediaId: string | null) {
         return
       }
 
+      if (event.type === "detections.updated") {
+        // Detections never change status/steps (step events cover those).
+        // Overrides (kind "override") don't touch detections either — only
+        // the timeline, which timeline.updated refetches.
+        if (event.kind !== "override") {
+          queueInvalidation(
+            queryClient,
+            mediaId,
+            [queryKeys.media.detections(mediaId)],
+            { heavy: true }
+          )
+        }
+        return
+      }
+
       const completedStep =
         event.type === "media.step_completed" ? event.step : ""
       const isStepEvent =
@@ -92,7 +107,7 @@ export function useMediaEvents(mediaId: string | null) {
       if (light.length) queueInvalidation(queryClient, mediaId, light)
 
       // Heavy: detections (~MB) refetch once the rebuild has settled.
-      if (event.type === "detections.updated" || completedStep === "llm") {
+      if (completedStep === "llm") {
         queueInvalidation(
           queryClient,
           mediaId,
@@ -207,6 +222,7 @@ function parseMediaEvent(data: unknown): {
   type: string
   mediaId: string
   step: string
+  kind: string
   percent?: number
 } | null {
   if (!data || typeof data !== "object") return null
@@ -227,6 +243,7 @@ function parseMediaEvent(data: unknown): {
     type,
     mediaId: readString(event, "mediaId", "media_id"),
     step: readString(event, "step"),
+    kind: readString(event, "kind"),
     percent: Number.isFinite(percent) ? percent : undefined,
   }
 }

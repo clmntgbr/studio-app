@@ -314,16 +314,18 @@ function outputToSource(segments: TimelineSegment[], outputMs: number) {
 function drawTrack(
   canvas: HTMLCanvasElement,
   {
-    scrollLeft,
+    originX,
     trackWidth,
-    viewWidth,
+    width: bufferWidth,
     durationMs,
     cuts,
     segments,
   }: {
-    scrollLeft: number
+    /** Track x of the canvas' left edge (the canvas scrolls with the track). */
+    originX: number
     trackWidth: number
-    viewWidth: number
+    /** Drawn width: the visible window plus margins on both sides. */
+    width: number
     durationMs: number
     cuts: EffectiveCut[]
     /** KEEP segments sorted by source time. */
@@ -334,7 +336,7 @@ function drawTrack(
   if (!ctx) return
   const palette = readPalette(canvas)
   const dpr = window.devicePixelRatio || 1
-  const width = Math.max(1, viewWidth)
+  const width = Math.max(1, bufferWidth)
   const pixelWidth = Math.round(width * dpr)
   const pixelHeight = Math.round(TRACK_H * dpr)
   if (canvas.width !== pixelWidth) canvas.width = pixelWidth
@@ -346,9 +348,9 @@ function drawTrack(
   if (durationMs <= 0 || trackWidth <= 0) return
 
   const pxPerMs = trackWidth / durationMs
-  const xAt = (ms: number) => ms * pxPerMs - scrollLeft
-  const startMs = scrollLeft / pxPerMs
-  const endMs = (scrollLeft + width) / pxPerMs
+  const xAt = (ms: number) => ms * pxPerMs - originX
+  const startMs = originX / pxPerMs
+  const endMs = (originX + width) / pxPerMs
 
   // Ruler in edited time (matches the player clock): ticks sit where edited
   // time hits a round value, so they skip over cut gaps.
@@ -382,12 +384,10 @@ function drawTrack(
     }
   }
 
-  // Waveform panel.
+  // Waveform panel (its rounded background is a fixed DOM layer behind).
   ctx.save()
   ctx.beginPath()
-  ctx.roundRect(0, PANEL_TOP, width, PANEL_H, PANEL_RADIUS)
-  ctx.fillStyle = palette.panel
-  ctx.fill()
+  ctx.rect(0, PANEL_TOP, width, PANEL_H)
   ctx.clip()
 
   const panelBottom = PANEL_TOP + PANEL_H
@@ -405,12 +405,12 @@ function drawTrack(
     ctx.fillRect(x0, PANEL_TOP, x1 - x0, PANEL_H)
     ctx.fillStyle = palette.hatchStripe
     const kFrom = Math.floor(
-      (x0 + scrollLeft - panelBottom - HATCH_STRIPE) / HATCH_PERIOD
+      (x0 + originX - panelBottom - HATCH_STRIPE) / HATCH_PERIOD
     )
-    const kTo = Math.ceil((x1 + scrollLeft - PANEL_TOP) / HATCH_PERIOD)
+    const kTo = Math.ceil((x1 + originX - PANEL_TOP) / HATCH_PERIOD)
     ctx.beginPath()
     for (let k = kFrom; k <= kTo; k++) {
-      const c = k * HATCH_PERIOD - scrollLeft
+      const c = k * HATCH_PERIOD - originX
       ctx.moveTo(c + PANEL_TOP, PANEL_TOP)
       ctx.lineTo(c + HATCH_STRIPE + PANEL_TOP, PANEL_TOP)
       ctx.lineTo(c + HATCH_STRIPE + panelBottom, panelBottom)
@@ -424,8 +424,8 @@ function drawTrack(
   // Bars: orange when kept, grey inside cuts.
   const mid = PANEL_TOP + PANEL_H / 2
   const maxHalf = PANEL_H / 2 - BAR_INSET
-  const firstBar = Math.max(0, Math.floor(scrollLeft / BAR_PITCH))
-  const lastBar = Math.ceil((scrollLeft + width) / BAR_PITCH)
+  const firstBar = Math.max(0, Math.floor(originX / BAR_PITCH))
+  const lastBar = Math.ceil((originX + width) / BAR_PITCH)
   let cutIndex = 0
   for (let i = firstBar; i <= lastBar; i++) {
     const trackX = i * BAR_PITCH
@@ -443,7 +443,7 @@ function drawTrack(
       barAmplitude(timeMs, i, cut?.type === "silence") * maxHalf
     )
     ctx.fillStyle = cut ? palette.barCut : palette.orange
-    ctx.fillRect(trackX - scrollLeft, mid - half, BAR_WIDTH, half * 2)
+    ctx.fillRect(trackX - originX, mid - half, BAR_WIDTH, half * 2)
   }
 
   ctx.restore()
@@ -590,6 +590,15 @@ export function IntelligentTimeline({
     drawInputRef.current = { durationMs, cuts, segments: sortedSegments }
   }, [durationMs, cuts, sortedSegments])
 
+  // The canvas lives inside the scrolled track, so the browser moves it
+  // together with badges/cuts (no lag). It covers the visible window plus
+  // one viewport each side and is redrawn only near the buffer's edges.
+  const drawnRef = useRef<{
+    origin: number
+    width: number
+    trackWidth: number
+  } | null>(null)
+
   const scheduleDraw = useCallback(() => {
     if (drawFrameRef.current) return
     drawFrameRef.current = requestAnimationFrame(() => {
@@ -598,14 +607,43 @@ export function IntelligentTimeline({
       const viewport = viewportRef.current
       const track = trackRef.current
       if (!canvas || !viewport || !track) return
+      const view = viewport.clientWidth
+      const trackWidth = track.offsetWidth
+      const origin = Math.max(
+        0,
+        Math.min(viewport.scrollLeft - view, trackWidth - view * 3)
+      )
+      const width = Math.max(1, Math.min(trackWidth - origin, view * 3))
+      canvas.style.left = `${origin}px`
+      drawnRef.current = { origin, width, trackWidth }
       drawTrack(canvas, {
-        scrollLeft: viewport.scrollLeft,
-        trackWidth: track.offsetWidth,
-        viewWidth: viewport.clientWidth,
+        originX: origin,
+        trackWidth,
+        width,
         ...drawInputRef.current,
       })
     })
   }, [])
+
+  /** Redraw only when the visible window nears the drawn buffer's edge. */
+  const drawIfNeeded = useCallback(() => {
+    const viewport = viewportRef.current
+    const track = trackRef.current
+    const drawn = drawnRef.current
+    if (!viewport || !track) return
+    const left = viewport.scrollLeft
+    const view = viewport.clientWidth
+    const margin = view * 0.25
+    const drawnEnd = drawn ? drawn.origin + drawn.width : 0
+    if (
+      !drawn ||
+      drawn.trackWidth !== track.offsetWidth ||
+      (drawn.origin > 0 && left - drawn.origin < margin) ||
+      (drawnEnd < drawn.trackWidth && drawnEnd - (left + view) < margin)
+    ) {
+      scheduleDraw()
+    }
+  }, [scheduleDraw])
 
   useEffect(() => {
     scheduleDraw()
@@ -686,11 +724,11 @@ export function IntelligentTimeline({
     programmaticScrollRef.current = true
     viewport.scrollLeft = Math.max(0, x - viewport.clientWidth * 0.3)
     syncViewportWindow()
-    scheduleDraw()
+    drawIfNeeded()
     requestAnimationFrame(() => {
       programmaticScrollRef.current = false
     })
-  }, [scheduleDraw, syncViewportWindow])
+  }, [drawIfNeeded, syncViewportWindow])
 
   useEffect(() => {
     return subscribe(({ sourceMs }) => {
@@ -793,7 +831,7 @@ export function IntelligentTimeline({
     viewport.scrollLeft = clamped * track.offsetWidth
     setViewLeftRatio(clamped)
     setViewWidthRatio(widthRatio)
-    scheduleDraw()
+    drawIfNeeded()
     requestAnimationFrame(() => {
       programmaticScrollRef.current = false
     })
@@ -937,10 +975,14 @@ export function IntelligentTimeline({
 
       {/* Ruler + waveform: canvas draws the visible window, DOM handles hits */}
       <div className="relative mx-5">
-        <canvas
-          ref={canvasRef}
-          className="pointer-events-none absolute top-0 left-0"
-          style={{ height: TRACK_H }}
+        <div
+          className="pointer-events-none absolute inset-x-0"
+          style={{
+            top: PANEL_TOP,
+            height: PANEL_H,
+            borderRadius: PANEL_RADIUS,
+            background: COLORS.panel,
+          }}
           aria-hidden
         />
         <div
@@ -949,7 +991,7 @@ export function IntelligentTimeline({
           onScroll={() => {
             if (!programmaticScrollRef.current) userScrolledRef.current = true
             syncViewportWindow()
-            scheduleDraw()
+            drawIfNeeded()
           }}
         >
           <div
@@ -965,6 +1007,12 @@ export function IntelligentTimeline({
               onSeekSource(ratioFromPointer(event.clientX) * durationMs)
             }}
           >
+            <canvas
+              ref={canvasRef}
+              className="pointer-events-none absolute top-0"
+              style={{ height: TRACK_H, left: 0 }}
+              aria-hidden
+            />
             {cuts.map((cut) => {
               const cutMs = cut.sourceEndMs - cut.sourceStartMs
               const active = selectedId === cut.id

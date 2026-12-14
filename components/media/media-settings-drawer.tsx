@@ -5,18 +5,20 @@ import {
   type EditedPlaybackClock,
   type VideoPlayerRef,
 } from "@/components/base/video-player/video-player"
-import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
-import { Separator } from "@/components/ui/separator"
-import { Switch } from "@/components/ui/switch"
+import { ValueSlider } from "@/components/base/value-slider"
 import {
+  Segmented,
+  SettingSwitch,
+  SettingsBlock,
+} from "@/components/media/settings-ui"
+import {
+  activeCutCount,
   DEFAULT_MANUAL_THRESHOLD_DB,
   SilenceSettingsPanel,
   type SilenceDraft,
 } from "@/components/media/silence-settings-panel"
 import { cn } from "@/lib/utils"
-import { XIcon } from "lucide-react"
+import { CheckIcon, XIcon } from "lucide-react"
 import {
   formatMasterSplit,
   parseMasterSplit,
@@ -25,8 +27,10 @@ import {
 import type { Clip, MediaConfiguration } from "@/lib/media/types"
 import {
   curatedPresets,
+  formatFamily,
   formatLabel,
   isBlurFillEligible,
+  type FormatFamily,
 } from "@/lib/output-presets/format"
 import type { OutputPreset } from "@/lib/output-presets/types"
 import {
@@ -35,15 +39,16 @@ import {
   type SubtitleStyleDraft,
 } from "@/lib/subtitle-styles/types"
 import { formatDurationSeconds } from "@/lib/utils"
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 
 function formatRange(startMs: number, endMs: number) {
   return `${formatDurationSeconds(startMs)} – ${formatDurationSeconds(endMs)}`
 }
 
-const FIELD_CLASS_NAME = "h-9 bg-background dark:bg-background"
 const SELECT_CLASS_NAME =
-  "h-9 w-full rounded-md border border-input bg-background px-2 text-xs/relaxed outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 disabled:opacity-50 dark:bg-background"
+  "h-10 w-full rounded-lg border border-border bg-background px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 disabled:opacity-50"
+
+type SettingsSection = "cuts" | "clips" | "subtitles" | "output"
 
 type Draft = SilenceDraft & {
   burnSubtitles: boolean
@@ -84,8 +89,7 @@ function draftFrom(
   return {
     silenceEnabled: cfg.silenceEnabled,
     thresholdMode: cfg.thresholdMode === "manual" ? "manual" : "auto",
-    silenceThresholdDb:
-      cfg.silenceThresholdDb ?? DEFAULT_MANUAL_THRESHOLD_DB,
+    silenceThresholdDb: cfg.silenceThresholdDb ?? DEFAULT_MANUAL_THRESHOLD_DB,
     detectionLevel: cfg.detectionLevel || "aggressive",
     paddingBeforeMs: cfg.paddingBeforeMs,
     paddingAfterMs: cfg.paddingAfterMs,
@@ -374,259 +378,176 @@ export function MediaSettingsDrawer({
     })
   }
 
+  const blurEligible = isBlurFillEligible(
+    formatItems.find((p) => p.id === current?.outputPresetId)
+  )
+
   function close() {
     if (saving) return
     if (onClose) onClose()
     else onOpenChange(false)
   }
 
+  const selectedClips = clips.filter((c) => c.selected).length
+  const selectedPreset = formatItems.find(
+    (p) => p.id === current?.outputPresetId
+  )
+  const sections: { id: SettingsSection; label: string; sub: string }[] =
+    current
+      ? [
+          {
+            id: "cuts",
+            label: "Coupes",
+            sub: `${activeCutCount(current)} actives`,
+          },
+          {
+            id: "clips",
+            label: "Clips",
+            sub: clipsWaiting
+              ? "Analyse en cours…"
+              : `${selectedClips}/${clips.length} retenus`,
+          },
+          {
+            id: "subtitles",
+            label: "Sous-titres",
+            sub: current.burnSubtitles
+              ? (WORKER_FONTS.find((f) => f.id === current.fontFamily)?.label ??
+                current.fontFamily)
+              : "Désactivés",
+          },
+          {
+            id: "output",
+            label: "Export",
+            sub: selectedPreset ? formatLabel(selectedPreset) : "Format",
+          },
+        ]
+      : []
+
+  const sectionById = (id: SettingsSection) =>
+    sections.find((x) => x.id === id) ?? { id, label: id, sub: "" }
+
   return (
     <>
       {open ? (
         <button
           type="button"
-          aria-label="Close settings"
+          aria-label="Fermer les réglages"
           className="fixed inset-0 z-40 bg-black/50 supports-backdrop-filter:backdrop-blur-xs"
           onClick={close}
         />
       ) : null}
-    <aside
-      aria-hidden={!open}
-      aria-label="Media settings"
-      className={cn(
-        "tl-theme fixed inset-y-0 right-0 z-50 flex h-svh w-[min(56rem,80vw)] flex-col border-l border-border bg-background text-foreground transition-transform duration-300 ease-out",
-        open ? "translate-x-0" : "pointer-events-none translate-x-full"
-      )}
-    >
-      <div className="flex h-full w-full flex-col gap-0">
-        <div className="relative flex flex-col gap-1.5 border-b p-6 pe-14">
-          <h2 className="font-heading text-sm font-medium text-foreground">
-            Media settings
-          </h2>
-          <p className="text-xs/relaxed text-muted-foreground">
-            Silence cuts, proposed clips, subtitles burn-in, and master split.
-          </p>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            className="absolute top-4 end-4"
-            disabled={!!saving}
-            onClick={() => handleOpenChange(false)}
-            aria-label="Close settings"
-          >
-            <XIcon />
-          </Button>
-        </div>
+      <aside
+        aria-hidden={!open}
+        aria-label="Réglages média"
+        className={cn(
+          "tl-theme settings-neutral fixed inset-y-0 right-0 z-50 flex h-svh w-[min(56rem,100vw)] flex-col border-l border-border bg-background text-foreground shadow-2xl transition-transform duration-300 ease-out md:w-[min(56rem,80vw)]",
+          open ? "translate-x-0" : "pointer-events-none translate-x-full"
+        )}
+      >
+        <button
+          type="button"
+          disabled={!!saving}
+          onClick={() => handleOpenChange(false)}
+          aria-label="Fermer les réglages"
+          className="absolute top-3 right-3 z-10 rounded-md p-2 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:opacity-50"
+        >
+          <XIcon className="size-4" />
+        </button>
 
         {!current ? (
-          <p className="text-muted-foreground px-6 py-8">Loading…</p>
+          <p className="px-8 py-8 text-sm text-muted-foreground">Chargement…</p>
         ) : (
-          <div className="flex min-h-0 flex-1 flex-col">
-            <div className="min-h-0 flex-1 overflow-auto px-6 py-8">
-              <div className="grid grid-cols-1 gap-10 md:grid-cols-3">
-                <div className="space-y-1">
-                  <h3 className="font-semibold">Cuts</h3>
-                  <p className="text-muted-foreground text-sm">
-                    Silence detection, fillers, and padding around kept speech.
-                  </p>
-                </div>
-                <div className="md:col-span-2">
-                  <SilenceSettingsPanel
-                    value={current}
-                    disabled={!!saving}
-                    showFalseStarts
-                    onChange={update}
-                  />
-                </div>
-              </div>
+          <>
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              <div className="space-y-14 p-5 pt-14 md:p-8 md:pt-14">
+                <DrawerSection section={sectionById("cuts")}>
+                  <div>
+                    <SilenceSettingsPanel
+                      value={current}
+                      disabled={!!saving}
+                      showFalseStarts
+                      onChange={update}
+                    />
+                  </div>
+                </DrawerSection>
 
-              <Separator className="my-10" />
-
-              <div className="grid grid-cols-1 gap-10 md:grid-cols-3">
-                <div className="space-y-1">
-                  <h2 className="font-semibold">Clips</h2>
-                  <p className="text-muted-foreground text-sm">
-                    Proposed LLM clips. Check those to include when encoding.
-                  </p>
-                </div>
-                <div className="flex flex-col gap-4 md:col-span-2">
-                  {clipsError ? (
-                    <p className="text-destructive text-sm">{clipsError}</p>
-                  ) : null}
-                  {clipsWaiting ? (
-                    <p className="text-muted-foreground text-sm">
-                      Waiting for LLM analysis…
-                    </p>
-                  ) : clipsLoading ? (
-                    <p className="text-muted-foreground text-sm">Loading…</p>
-                  ) : clips.length === 0 ? (
-                    <p className="text-muted-foreground text-sm">No clips yet.</p>
-                  ) : (
-                    <ul className="divide-y rounded-md border">
-                      {clips.map((c) => (
-                        <li
-                          key={c.id}
-                          className="flex flex-col gap-3 px-4 py-3 text-sm"
-                        >
-                          <label className="flex cursor-pointer items-start justify-between gap-4">
-                            <span className="flex min-w-0 items-start gap-3">
-                              <input
-                                type="checkbox"
-                                className="accent-primary mt-1"
-                                checked={c.selected}
-                                disabled={!!clipsToggling || !onToggleClip}
-                                onChange={(e) =>
-                                  onToggleClip?.(c.id, e.target.checked)
-                                }
-                              />
-                              <span className="min-w-0">
-                                <span className="font-medium">
-                                  {c.title || c.hook || "Clip"}
-                                </span>
-                                {c.hook && c.title ? (
-                                  <span className="text-muted-foreground mt-1 block">
-                                    {c.hook}
-                                  </span>
-                                ) : null}
-                              </span>
-                            </span>
-                            <span className="text-muted-foreground shrink-0">
-                              {formatRange(c.sourceStartMs, c.sourceEndMs)}
-                              {c.score != null
-                                ? ` · ${c.score.toFixed(2)}`
-                                : ""}
-                            </span>
-                          </label>
-                          {open && clipVideoSrc ? (
-                            <ClipPreview
-                              key={`${c.id}:${clipResets[c.id] ?? 0}`}
-                              src={clipVideoSrc}
-                              startMs={c.sourceStartMs}
-                              endMs={c.sourceEndMs}
-                              onStart={() => onClipStart(c.id)}
-                            />
-                          ) : null}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              </div>
-
-              <Separator className="my-10" />
-
-              <div className="grid grid-cols-1 gap-10 md:grid-cols-3">
-                <div className="space-y-1">
-                  <h2 className="font-semibold">Output</h2>
-                  <p className="text-muted-foreground text-sm">
-                    Format for the right preview, burn-in, and master split.
-                  </p>
-                </div>
-                <div className="flex flex-col gap-6 md:col-span-2">
-                  <div className="space-y-2">
-                    <Label>Output format</Label>
-                    {formatItems.length === 0 ? (
-                      <p className="text-muted-foreground text-sm">
-                        Loading formats…
-                      </p>
+                <DrawerSection section={sectionById("clips")}>
+                  <div className="space-y-4">
+                    {clipsError ? (
+                      <p className="text-sm text-destructive">{clipsError}</p>
+                    ) : null}
+                    {clipsWaiting ? (
+                      <EmptyState>Analyse LLM en cours…</EmptyState>
+                    ) : clipsLoading ? (
+                      <EmptyState>Chargement…</EmptyState>
+                    ) : clips.length === 0 ? (
+                      <EmptyState>
+                        Aucun clip proposé pour l&apos;instant.
+                      </EmptyState>
                     ) : (
-                      <div className="flex flex-wrap gap-2">
-                        {formatItems.map((preset) => {
-                          const active = current.outputPresetId === preset.id
-                          return (
-                            <Button
-                              key={preset.id}
-                              type="button"
-                              size="sm"
-                              variant={active ? "default" : "outline"}
-                              className="rounded-full"
-                              disabled={!!saving}
-                              title={`${preset.name} · ${preset.aspectRatio}`}
-                              onClick={() => {
-                                update({ outputPresetId: preset.id })
-                                onOutputPresetPreview?.(preset.id)
-                              }}
-                            >
-                              {formatLabel(preset)}
-                            </Button>
-                          )
-                        })}
+                      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                        {clips.map((c) => (
+                          <ClipCard
+                            key={c.id}
+                            clip={c}
+                            disabled={!!clipsToggling || !onToggleClip}
+                            onToggle={(selected) =>
+                              onToggleClip?.(c.id, selected)
+                            }
+                            preview={
+                              open && clipVideoSrc ? (
+                                <ClipPreview
+                                  key={`${c.id}:${clipResets[c.id] ?? 0}`}
+                                  src={clipVideoSrc}
+                                  startMs={c.sourceStartMs}
+                                  endMs={c.sourceEndMs}
+                                  onStart={() => onClipStart(c.id)}
+                                />
+                              ) : null
+                            }
+                          />
+                        ))}
                       </div>
                     )}
                   </div>
+                </DrawerSection>
 
-                  <SwitchRow
-                    id="render-master"
-                    label="Render master"
-                    checked={current.renderMaster}
-                    disabled={!!saving}
-                    onCheckedChange={(renderMaster) =>
-                      update({ renderMaster })
-                    }
-                  />
+                <DrawerSection section={sectionById("subtitles")}>
+                  <div className="space-y-10">
+                    <SettingsBlock title="Incrustation">
+                      <SettingSwitch
+                        id="burn-subtitles"
+                        label="Incruster les sous-titres"
+                        description="Grave les sous-titres karaoké dans l'image."
+                        checked={current.burnSubtitles}
+                        disabled={!!saving}
+                        onCheckedChange={(burnSubtitles) =>
+                          update({ burnSubtitles })
+                        }
+                      />
+                    </SettingsBlock>
 
-                  {(() => {
-                    const selected =
-                      formatItems.find((p) => p.id === current.outputPresetId) ??
-                      formatItems.find((p) => isBlurFillEligible(p))
-                    const eligible = isBlurFillEligible(
-                      formatItems.find((p) => p.id === current.outputPresetId)
-                    )
-                    const hasLandscape = formatItems.some((p) =>
-                      isBlurFillEligible(p)
-                    )
-                    if (!hasLandscape) return null
-                    return (
-                      <div className="space-y-1">
-                        <SwitchRow
-                          id="blur-fill"
-                          label="Fond flouté"
-                          checked={current.blurFill && eligible}
-                          disabled={!!saving || !eligible}
-                          onCheckedChange={(blurFill) => {
-                            if (!eligible) return
-                            update({ blurFill })
-                          }}
-                        />
-                        {!eligible ? (
-                          <p className="text-muted-foreground text-xs">
-                            Choisis un format paysage (ex.{" "}
-                            {selected ? formatLabel(selected) : "Master"}) pour
-                            activer le fond flouté.
-                          </p>
-                        ) : null}
-                      </div>
-                    )
-                  })()}
-
-                  <SwitchRow
-                    id="burn-subtitles"
-                    label="Burn SRT"
-                    checked={current.burnSubtitles}
-                    disabled={!!saving}
-                    onCheckedChange={(burnSubtitles) =>
-                      update({ burnSubtitles })
-                    }
-                  />
-
-                  {current.burnSubtitles ? (
-                    <div className="space-y-3 rounded-md border p-3">
-                      <p className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-                        Subtitle look
-                      </p>
-                      <div className="space-y-1.5">
-                        <Label htmlFor="sub-font">Font</Label>
+                    <div
+                      className={cn(
+                        "relative space-y-10 pt-10 before:absolute before:top-0 before:left-1/2 before:h-px before:w-1/3 before:-translate-x-1/2 before:bg-border",
+                        !current.burnSubtitles &&
+                          "pointer-events-none opacity-50"
+                      )}
+                      inert={!current.burnSubtitles}
+                    >
+                      <SettingsBlock title="Police">
                         <select
                           id="sub-font"
+                          aria-label="Police"
                           className={SELECT_CLASS_NAME}
                           disabled={!!saving}
                           value={current.fontFamily}
                           style={{
                             fontFamily: `"${current.fontFamily}", sans-serif`,
                             fontWeight:
-                              WORKER_FONTS.find((f) => f.id === current.fontFamily)
-                                ?.weight ?? 400,
+                              WORKER_FONTS.find(
+                                (f) => f.id === current.fontFamily
+                              )?.weight ?? 400,
                           }}
                           onChange={(e) =>
                             update({ fontFamily: e.target.value })
@@ -645,228 +566,403 @@ export function MediaSettingsDrawer({
                             </option>
                           ))}
                         </select>
-                      </div>
-                      <div className="grid grid-cols-2 gap-3">
-                        <div className="space-y-1.5">
-                          <Label htmlFor="sub-size">
-                            Size ({current.fontSize})
-                          </Label>
-                          <Input
+                        <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
+                          <ValueSlider
                             id="sub-size"
-                            type="range"
+                            label="Taille"
                             min={24}
                             max={120}
                             step={2}
-                            className={FIELD_CLASS_NAME}
-                            disabled={!!saving}
                             value={current.fontSize}
-                            onChange={(e) =>
-                              update({ fontSize: Number(e.target.value) })
-                            }
+                            disabled={!!saving}
+                            hints={["24", "120"]}
+                            onValueChange={(fontSize) => update({ fontSize })}
                           />
-                        </div>
-                        <div className="space-y-1.5">
-                          <Label htmlFor="sub-words">
-                            Words / line ({current.wordsPerLine})
-                          </Label>
-                          <Input
+                          <ValueSlider
                             id="sub-words"
-                            type="range"
+                            label="Mots / ligne"
                             min={2}
                             max={4}
                             step={1}
-                            className={FIELD_CLASS_NAME}
-                            disabled={!!saving}
                             value={current.wordsPerLine}
-                            onChange={(e) =>
-                              update({ wordsPerLine: Number(e.target.value) })
+                            disabled={!!saving}
+                            stepLabels={["2", "3", "4"]}
+                            onValueChange={(wordsPerLine) =>
+                              update({ wordsPerLine })
                             }
                           />
                         </div>
-                      </div>
-                      <div className="space-y-1.5">
-                        <Label htmlFor="sub-vertical">
-                          Vertical ({Math.round(current.verticalPercent)}% —
-                          top→bottom)
-                        </Label>
-                        <Input
+                        <SettingSwitch
+                          id="sub-uppercase"
+                          label="Majuscules"
+                          checked={current.uppercase}
+                          disabled={!!saving}
+                          onCheckedChange={(uppercase) => update({ uppercase })}
+                        />
+                      </SettingsBlock>
+
+                      <SettingsBlock title="Placement">
+                        <ValueSlider
                           id="sub-vertical"
-                          type="range"
+                          label="Position verticale"
                           min={5}
                           max={95}
                           step={1}
-                          className={FIELD_CLASS_NAME}
-                          disabled={!!saving}
                           value={current.verticalPercent}
-                          onChange={(e) =>
-                            update({
-                              verticalPercent: Number(e.target.value),
-                            })
+                          disabled={!!saving}
+                          format={(v) => `${Math.round(v)}%`}
+                          hints={["Haut", "Bas"]}
+                          onValueChange={(verticalPercent) =>
+                            update({ verticalPercent })
                           }
                         />
-                      </div>
-                      <div className="grid grid-cols-3 gap-2">
-                        <div className="space-y-1.5">
-                          <Label htmlFor="sub-base">Base</Label>
-                          <Input
-                            id="sub-base"
-                            type="color"
-                            className={FIELD_CLASS_NAME}
-                            disabled={!!saving}
-                            value={current.baseColor}
-                            onChange={(e) =>
-                              update({ baseColor: e.target.value })
-                            }
-                          />
+                      </SettingsBlock>
+
+                      <SettingsBlock title="Couleurs">
+                        <div className="grid grid-cols-3 gap-2">
+                          {(
+                            [
+                              ["sub-base", "Base", "baseColor"],
+                              ["sub-hi", "Surlignage", "highlightColor"],
+                              ["sub-outline", "Contour", "outlineColor"],
+                            ] as const
+                          ).map(([id, label, key]) => (
+                            <label
+                              key={id}
+                              htmlFor={id}
+                              className="flex cursor-pointer items-center gap-3 rounded-lg border border-border p-2.5"
+                            >
+                              <input
+                                id={id}
+                                type="color"
+                                className="size-8 shrink-0 cursor-pointer rounded-md border border-border bg-transparent p-0.5"
+                                disabled={!!saving}
+                                value={current[key]}
+                                onChange={(e) =>
+                                  update({ [key]: e.target.value })
+                                }
+                              />
+                              <span className="min-w-0">
+                                <span className="block text-xs font-medium">
+                                  {label}
+                                </span>
+                                <span className="block text-[11px] text-muted-foreground">
+                                  {current[key]}
+                                </span>
+                              </span>
+                            </label>
+                          ))}
                         </div>
-                        <div className="space-y-1.5">
-                          <Label htmlFor="sub-hi">Highlight</Label>
-                          <Input
-                            id="sub-hi"
-                            type="color"
-                            className={FIELD_CLASS_NAME}
-                            disabled={!!saving}
-                            value={current.highlightColor}
-                            onChange={(e) =>
-                              update({ highlightColor: e.target.value })
-                            }
-                          />
-                        </div>
-                        <div className="space-y-1.5">
-                          <Label htmlFor="sub-outline">Outline</Label>
-                          <Input
-                            id="sub-outline"
-                            type="color"
-                            className={FIELD_CLASS_NAME}
-                            disabled={!!saving}
-                            value={current.outlineColor}
-                            onChange={(e) =>
-                              update({ outlineColor: e.target.value })
-                            }
-                          />
-                        </div>
-                      </div>
-                      <div className="space-y-1.5">
-                        <Label htmlFor="sub-outline-size">
-                          Outline size ({current.outlineSize})
-                        </Label>
-                        <Input
+                        <ValueSlider
                           id="sub-outline-size"
-                          type="range"
+                          label="Épaisseur du contour"
                           min={0}
                           max={8}
                           step={1}
-                          className={FIELD_CLASS_NAME}
-                          disabled={!!saving}
                           value={current.outlineSize}
-                          onChange={(e) =>
-                            update({ outlineSize: Number(e.target.value) })
+                          disabled={!!saving}
+                          hints={["0", "8"]}
+                          onValueChange={(outlineSize) =>
+                            update({ outlineSize })
                           }
                         />
-                      </div>
-                      <SwitchRow
-                        id="sub-uppercase"
-                        label="Uppercase"
-                        checked={current.uppercase}
-                        disabled={!!saving}
-                        onCheckedChange={(uppercase) => update({ uppercase })}
-                      />
-                    </div>
-                  ) : null}
-
-                  <div className="space-y-2">
-                    <Label>Master split</Label>
-                    <div className="flex flex-wrap gap-2">
-                      {(
-                        [
-                          ["off", "Off"],
-                          ["parts", "Parts"],
-                          ["duration", "Duration"],
-                        ] as const
-                      ).map(([mode, label]) => (
-                        <Button
-                          key={mode}
-                          type="button"
-                          size="sm"
-                          variant={
-                            current.splitMode === mode ? "default" : "outline"
-                          }
-                          className="rounded-full"
-                          disabled={!!saving}
-                          onClick={() => update({ splitMode: mode })}
-                        >
-                          {label}
-                        </Button>
-                      ))}
+                      </SettingsBlock>
                     </div>
                   </div>
+                </DrawerSection>
 
-                  {current.splitMode === "parts" ? (
-                    <div className="space-y-2">
-                      <Label htmlFor="split-parts">Number of parts</Label>
-                      <Input
-                        id="split-parts"
-                        type="number"
-                        min={2}
-                        max={50}
-                        value={current.splitParts}
+                <DrawerSection section={sectionById("output")}>
+                  <div className="space-y-10">
+                    <SettingsBlock title="Format">
+                      {formatItems.length === 0 ? (
+                        <EmptyState>Chargement des formats…</EmptyState>
+                      ) : (
+                        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                          {formatItems.map((preset) => {
+                            const active = current.outputPresetId === preset.id
+                            return (
+                              <button
+                                key={preset.id}
+                                type="button"
+                                disabled={!!saving}
+                                aria-pressed={active}
+                                title={`${preset.name} · ${preset.aspectRatio}`}
+                                onClick={() => {
+                                  update({ outputPresetId: preset.id })
+                                  onOutputPresetPreview?.(preset.id)
+                                }}
+                                className={cn(
+                                  "flex flex-col items-center gap-3 rounded-lg border px-3 py-4 text-xs font-medium transition-colors disabled:opacity-50",
+                                  active
+                                    ? "border-primary bg-primary/10 text-foreground"
+                                    : "border-border text-muted-foreground hover:text-foreground"
+                                )}
+                              >
+                                <span className="grid h-8 place-items-center">
+                                  <span
+                                    className={cn(
+                                      "rounded-sm border-2",
+                                      FORMAT_SHAPE[formatFamily(preset)],
+                                      active
+                                        ? "border-primary"
+                                        : "border-current"
+                                    )}
+                                  />
+                                </span>
+                                <span className="truncate">
+                                  {formatLabel(preset)}
+                                </span>
+                              </button>
+                            )
+                          })}
+                        </div>
+                      )}
+                    </SettingsBlock>
+
+                    <SettingsBlock title="Rendu">
+                      <SettingSwitch
+                        id="render-master"
+                        label="Rendre le master"
+                        description="Exporte la vidéo complète montée."
+                        checked={current.renderMaster}
                         disabled={!!saving}
-                        className={FIELD_CLASS_NAME}
-                        onChange={(event) =>
-                          update({
-                            splitParts: Number(event.target.value) || 2,
-                          })
+                        onCheckedChange={(renderMaster) =>
+                          update({ renderMaster })
                         }
                       />
-                    </div>
-                  ) : null}
-
-                  {current.splitMode === "duration" ? (
-                    <div className="space-y-2">
-                      <Label htmlFor="split-duration">Max minutes / part</Label>
-                      <Input
-                        id="split-duration"
-                        type="number"
-                        min={1}
-                        max={60}
-                        value={current.splitDurationMin}
-                        disabled={!!saving}
-                        className={FIELD_CLASS_NAME}
-                        onChange={(event) =>
-                          update({
-                            splitDurationMin: Number(event.target.value) || 1,
-                          })
-                        }
-                      />
-                    </div>
-                  ) : null}
-                </div>
+                      {formatItems.some((p) => isBlurFillEligible(p)) ? (
+                        <SettingSwitch
+                          id="blur-fill"
+                          label="Fond flouté"
+                          description={
+                            blurEligible
+                              ? "Remplit les bords avec la vidéo floutée."
+                              : "Disponible avec un format paysage."
+                          }
+                          checked={current.blurFill && blurEligible}
+                          disabled={!!saving || !blurEligible}
+                          onCheckedChange={(blurFill) => {
+                            if (blurEligible) update({ blurFill })
+                          }}
+                        />
+                      ) : null}
+                      <div className="relative space-y-4 pt-5 before:absolute before:top-0 before:left-1/2 before:h-px before:w-1/3 before:-translate-x-1/2 before:bg-border">
+                        <div className="flex flex-wrap items-center justify-between gap-4">
+                          <div>
+                            <p className="text-sm font-medium">
+                              Découper le master
+                            </p>
+                            <p className="text-xs text-muted-foreground">
+                              En plusieurs parties ou par durée.
+                            </p>
+                          </div>
+                          <Segmented
+                            options={[
+                              { value: "off", label: "Non" },
+                              { value: "parts", label: "Parties" },
+                              { value: "duration", label: "Durée" },
+                            ]}
+                            value={current.splitMode}
+                            disabled={!!saving}
+                            onChange={(splitMode) => update({ splitMode })}
+                          />
+                        </div>
+                        {current.splitMode === "parts" ? (
+                          <ValueSlider
+                            id="split-parts"
+                            label="Nombre de parties"
+                            min={2}
+                            max={20}
+                            step={1}
+                            value={Math.min(
+                              20,
+                              Math.max(2, current.splitParts)
+                            )}
+                            disabled={!!saving}
+                            hints={["2", "20"]}
+                            onValueChange={(splitParts) =>
+                              update({ splitParts })
+                            }
+                          />
+                        ) : null}
+                        {current.splitMode === "duration" ? (
+                          <ValueSlider
+                            id="split-duration"
+                            label="Durée max par partie"
+                            min={1}
+                            max={60}
+                            step={1}
+                            value={Math.min(
+                              60,
+                              Math.max(1, current.splitDurationMin)
+                            )}
+                            disabled={!!saving}
+                            format={(v) => `${v} min`}
+                            hints={["1 min", "60 min"]}
+                            onValueChange={(splitDurationMin) =>
+                              update({ splitDurationMin })
+                            }
+                          />
+                        ) : null}
+                      </div>
+                    </SettingsBlock>
+                  </div>
+                </DrawerSection>
               </div>
             </div>
 
-            <div className="mt-auto flex flex-row items-center justify-end gap-2 border-t p-6">
-              <Button
-                type="button"
-                variant="outline"
-                disabled={!!saving}
-                onClick={close}
-              >
-                Cancel
-              </Button>
-              <Button
-                type="button"
-                disabled={!dirty || !!saving}
-                onClick={save}
-              >
-                {saving ? "Saving…" : "Save"}
-              </Button>
-            </div>
-          </div>
+            <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-secondary/40 px-6 py-4 md:px-8">
+              <p className="text-xs text-muted-foreground">
+                {selectedClips} clip{selectedClips > 1 ? "s" : ""} retenu
+                {selectedClips > 1 ? "s" : ""}
+                {dirty ? (
+                  <span className="text-primary">
+                    {" "}
+                    · modifications non enregistrées
+                  </span>
+                ) : null}
+              </p>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={!!saving}
+                  onClick={close}
+                  className="rounded-md px-4 py-2 text-sm text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="button"
+                  disabled={!dirty || !!saving}
+                  onClick={save}
+                  className="rounded-md bg-primary px-5 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
+                >
+                  {saving ? "Enregistrement…" : "Enregistrer"}
+                </button>
+              </div>
+            </footer>
+          </>
         )}
-      </div>
-    </aside>
+      </aside>
     </>
   )
+}
+
+function DrawerSection({
+  section,
+  children,
+}: {
+  section: { label: string; sub: string }
+  children: ReactNode
+}) {
+  return (
+    <section className="relative space-y-6 pt-14 before:absolute before:top-0 before:left-1/2 before:h-px before:w-1/3 before:-translate-x-1/2 before:bg-border first:pt-0 first:before:hidden">
+      <div className="flex items-baseline justify-between gap-4">
+        <h3 className="text-base font-semibold">{section.label}</h3>
+        {section.sub ? (
+          <span className="truncate text-xs text-muted-foreground">
+            {section.sub}
+          </span>
+        ) : null}
+      </div>
+      {children}
+    </section>
+  )
+}
+
+function EmptyState({ children }: { children: ReactNode }) {
+  return (
+    <p className="rounded-xl border border-dashed border-border px-4 py-8 text-center text-sm text-muted-foreground">
+      {children}
+    </p>
+  )
+}
+
+function ClipCard({
+  clip,
+  disabled,
+  preview,
+  onToggle,
+}: {
+  clip: Clip
+  disabled?: boolean
+  preview: ReactNode
+  onToggle: (selected: boolean) => void
+}) {
+  const on = clip.selected
+  return (
+    <div
+      className={cn(
+        "overflow-hidden rounded-xl border transition-all",
+        on
+          ? "border-primary ring-1 ring-primary"
+          : "border-border hover:border-muted-foreground/50"
+      )}
+    >
+      <div className="relative aspect-video bg-muted">
+        {preview ?? (
+          <span className="absolute inset-0 grid place-items-center text-xs text-muted-foreground">
+            Aperçu indisponible
+          </span>
+        )}
+      </div>
+      <button
+        type="button"
+        disabled={disabled}
+        aria-pressed={on}
+        onClick={() => onToggle(!on)}
+        className="block w-full space-y-2 p-4 text-left disabled:cursor-default"
+      >
+        <span className="flex items-start justify-between gap-3">
+          <span className="text-sm leading-snug font-medium">
+            {clip.title || clip.hook || "Clip"}
+          </span>
+          <span
+            className={cn(
+              "grid size-6 shrink-0 place-items-center rounded-full border text-xs",
+              on
+                ? "border-primary bg-primary text-primary-foreground"
+                : "border-foreground/40"
+            )}
+          >
+            {on ? <CheckIcon className="size-3.5" /> : null}
+          </span>
+        </span>
+        {clip.hook && clip.title ? (
+          <span className="block text-xs text-muted-foreground">
+            « {clip.hook} »
+          </span>
+        ) : null}
+        <span className="flex items-center gap-2 pt-1">
+          <span className="text-[11px] text-muted-foreground tabular-nums">
+            {formatRange(clip.sourceStartMs, clip.sourceEndMs)}
+          </span>
+          {clip.score != null ? (
+            <>
+              <span className="h-1 flex-1 overflow-hidden rounded-full bg-secondary">
+                <span
+                  className="block h-full bg-primary"
+                  style={{ width: `${Math.round(clip.score * 100)}%` }}
+                />
+              </span>
+              <span className="text-[11px] text-muted-foreground tabular-nums">
+                {Math.round(clip.score * 100)}
+              </span>
+            </>
+          ) : null}
+        </span>
+      </button>
+    </div>
+  )
+}
+
+const FORMAT_SHAPE: Record<FormatFamily, string> = {
+  landscape: "aspect-video w-10",
+  original: "aspect-video w-10",
+  other: "aspect-video w-10",
+  portrait: "aspect-[9/16] h-8",
+  square: "aspect-square h-7",
+  audio: "h-2 w-8",
 }
 
 /**
@@ -954,43 +1050,15 @@ function ClipPreview({
   }, [start, end])
 
   return (
-    <div className="ml-7 aspect-video w-[calc(100%-1.75rem)] max-w-md">
+    <div className="size-full">
       <VideoPlayer
         ref={playerRef}
         src={`${src}#t=${start.toFixed(2)},${end.toFixed(2)}`}
         size="md"
         preload="none"
-        className="size-full rounded-md"
+        className="size-full rounded-none"
         editedClock={clipClock}
       />
     </div>
   )
 }
-
-function SwitchRow({
-  id,
-  label,
-  checked,
-  disabled,
-  onCheckedChange,
-}: {
-  id: string
-  label: string
-  checked: boolean
-  disabled?: boolean
-  onCheckedChange: (checked: boolean) => void
-}) {
-  return (
-    <div className="flex items-center justify-between gap-4">
-      <Label htmlFor={id}>{label}</Label>
-      <Switch
-        id={id}
-        checked={checked}
-        disabled={disabled}
-        onCheckedChange={onCheckedChange}
-      />
-    </div>
-  )
-}
-
-
